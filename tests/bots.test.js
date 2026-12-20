@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { checkBot, sendPost, validateBot } from '../server/bots.js'
+
+const discord = { platform: 'discord', token: 'demo.discord.token', target: '112233445566778899' }
+const telegram = { platform: 'telegram', token: '123456:fake_bot_token', target: '-1001234567890' }
+const post = {
+  id: 'post-1',
+  url: 'https://x.com/ada/status/1234',
+  authorName: 'Ada',
+  handle: 'ada',
+  text: 'Hello @everyone <@&123> [label](https://example.org)',
+}
+
+function fakeApi(...responses) {
+  const calls = []
+  async function fetch(url, options) {
+    calls.push({ url, ...options, body: options.body && JSON.parse(options.body) })
+    return responses.shift()
+  }
+  return { calls, fetch }
+}
+
+test('destination validation accepts only bot configuration and group addresses', () => {
+  for (const bot of [discord, telegram, { ...telegram, target: '@relay_group' }]) {
+    assert.doesNotThrow(() => validateBot(bot))
+  }
+  for (const bot of [
+    null,
+    { ...discord, platform: 'x' },
+    { ...discord, target: '../../channels' },
+    { ...discord, target: 123456789123456789 },
+    { ...discord, token: 'Bot token' },
+    { ...telegram, target: '12345' },
+    { ...telegram, target: 'group' },
+    { ...telegram, token: '123:/getUpdates' },
+  ]) {
+    assert.throws(() => validateBot(bot))
+  }
+})
+
+test('Discord checks identity and channel without creating a message', async () => {
+  const api = fakeApi(
+    Response.json({ username: 'Relay', bot: true }),
+    Response.json({ name: 'news', type: 0 }),
+  )
+  assert.deepEqual(await checkBot(discord, api.fetch), { name: 'Relay', group: 'news' })
+  assert.deepEqual(api.calls.map(call => call.url), [
+    'https://discord.com/api/v10/users/@me',
+    `https://discord.com/api/v10/channels/${discord.target}`,
+  ])
+  for (const call of api.calls) {
+    assert.equal(call.method, 'GET')
+    assert.equal(call.headers.Authorization, `Bot ${discord.token}`)
+    assert.equal(call.redirect, 'error')
+    assert.ok(call.signal instanceof AbortSignal)
+  }
+})
+
+test('Telegram checks bot and chat, rejecting private chats', async () => {
+  const identity = () => Response.json({ ok: true, result: { is_bot: true, username: 'relay_bot' } })
+  const api = fakeApi(
+    identity(), Response.json({ ok: true, result: { id: -1001234567890, title: 'News', type: 'supergroup' } }),
+    identity(), Response.json({ ok: true, result: { type: 'private' } }),
+  )
+  assert.deepEqual(await checkBot(telegram, api.fetch), { name: 'relay_bot', group: 'News', target: telegram.target })
+  assert.deepEqual(api.calls.map(call => call.url.split('/').pop()), ['getMe', 'getChat'])
+  assert.deepEqual(api.calls[1].body, { chat_id: telegram.target })
+  await assert.rejects(checkBot(telegram, api.fetch), /group or channel/)
+})
+
+test('Discord sends escaped text with no pings and a stable nonce for short retries', async () => {
+  const api = fakeApi(Response.json({ id: '123' }), Response.json({ id: '123' }))
+  assert.equal(await sendPost(discord, post, api.fetch), '123')
+  await sendPost(discord, post, api.fetch)
+  const { url, method, body } = api.calls[0]
+  assert.equal(url, `https://discord.com/api/v10/channels/${discord.target}/messages`)
+  assert.equal(method, 'POST')
+  assert.ok(body.content.startsWith('Ada (@ada)'))
+  assert.ok(body.content.includes('\\[label\\]'))
+  assert.ok(body.content.endsWith(post.url))
+  assert.deepEqual(body.allowed_mentions, { parse: [] })
+  assert.equal(body.enforce_nonce, true)
+  assert.equal(body.nonce.length, 25)
+  assert.equal(body.nonce, api.calls[1].body.nonce)
+})
+
+test('Telegram passes a plain-text message with the X link selected for preview', async () => {
+  const api = fakeApi(Response.json({ ok: true, result: { message_id: 456 } }))
+  assert.equal(await sendPost(telegram, post, api.fetch), '456')
+  const { url, method, body } = api.calls[0]
+  assert.equal(url, `https://api.telegram.org/bot${telegram.token}/sendMessage`)
+  assert.equal(method, 'POST')
+  assert.equal(body.chat_id, telegram.target)
+  assert.equal(body.parse_mode, undefined)
+  assert.ok(body.text.includes('Ada'))
+  assert.ok(body.text.includes('Hello'))
+  assert.ok(!body.text.includes('@everyone'))
+  assert.ok(body.text.endsWith(post.url))
+  assert.deepEqual(body.link_preview_options, { url: post.url })
+})
+
+test('long previews preserve the post link and avoid broken emoji', async () => {
+  const api = fakeApi(Response.json({ id: '1' }), Response.json({ ok: true, result: { message_id: 2 } }))
+  const longPost = { ...post, text: '🌋'.repeat(5000) }
+  await sendPost(discord, longPost, api.fetch)
+  await sendPost(telegram, longPost, api.fetch)
+  for (const [text, max] of [[api.calls[0].body.content, 2000], [api.calls[1].body.text, 4096]]) {
+    assert.ok(text.length <= max)
+    assert.ok(text.endsWith('…\n\n' + post.url))
+    assert.ok(text.isWellFormed())
+  }
+})
+
+test('HTTP, network and malformed responses never expose tokens or count as deliveries', async () => {
+  for (const fetch of [
+    async url => { throw new Error(url) },
+    async url => Response.json({ ok: false, description: url, error_code: 400 }),
+    async url => Response.json({ description: url }, { status: 401 }),
+    async url => new Response(url, { status: 502 }),
+    async () => Response.json({ ok: true, result: {} }),
+  ]) {
+    await assert.rejects(sendPost(telegram, post, fetch), error => {
+      assert.match(error.message, /Telegram/)
+      assert.ok(!error.message.includes(telegram.token))
+      return true
+    })
+  }
+  await assert.rejects(sendPost(discord, post, async () => Response.json({})), /did not confirm/)
+})
+
+test('rate-limit hints use seconds rounded up, including from non-JSON responses', async () => {
+  for (const [bot, response, delay] of [
+    [discord, Response.json({ retry_after: 1.3 }, { status: 429 }), 2],
+    [telegram, Response.json({ ok: false, error_code: 429, parameters: { retry_after: 17 } }), 17],
+    [discord, new Response('Slow down', { status: 429, headers: { 'Retry-After': '90' } }), 90],
+  ]) {
+    await assert.rejects(sendPost(bot, post, async () => response), { retryAfterSeconds: delay })
+  }
+})

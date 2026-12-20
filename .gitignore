@@ -1,0 +1,23 @@
+node_modules/
+dist/
+data/
+output/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.log
+.DS_Store
+.playwright-cli/
+
+bot.key
+
+setup-code
+
+# Local site inventory and production deployment configurations
+/deploy/repost/
+*.pem
+*.key
+*.p12
+*.sqlite-wal
+*.sqlite-shm

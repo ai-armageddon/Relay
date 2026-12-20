@@ -1,0 +1,32 @@
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  background: #f8f8f6;
+  color: #1b1b19;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+main { width: min(448px, calc(100vw - 32px)); margin: 12vh auto 32px }
+.brand { display: flex; align-items: center; gap: 9px; margin-bottom: 26px; font-size: 24px; letter-spacing: -1px; font-weight: 750 }
+form {
+  padding: clamp(20px, 5vw, 32px);
+  background: white;
+  border: 1px solid #e4e3df;
+  border-radius: 18px;
+  box-shadow: 0 3px 12px #2221;
+}
+h1 { font-size: 24px; line-height: 1.25; letter-spacing: -.7px; margin: 0 }
+p { color: #636460; margin: 8px 0 0 }
+label { display: block; font-weight: 600; margin: 24px 0 7px; font-size: 14px }
+input, button { border-radius: 9px; font: inherit; padding: 10px 14px; border: 1px solid #d8d8d4 }
+input { width: 100% }
+:focus-visible { outline: 3px solid #f4543066; outline-offset: 2px }
+.tip, #hint { font-size: 13px; line-height: 1.55 }
+.tip { margin: 22px 12px }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 28px }
+button { cursor: pointer; font-weight: 600; font-size: 14px; background: white; color: inherit }
+button[type="submit"] { background: #e9441f; color: white; border-color: transparent; flex: 1 }
+button:hover { filter: brightness(.95) }
+button:disabled { opacity: .55; cursor: progress }
+#status { font-size: 14px; margin-top: 18px; overflow-wrap: anywhere }
+#status:empty { margin: 0 }
+#status[data-error="true"] { color: #b22216 }

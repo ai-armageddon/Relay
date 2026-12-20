@@ -1,0 +1,287 @@
+import { createHash } from 'node:crypto'
+
+// Only errors written by this adapter are suitable for display. Fetch errors,
+// Telegram URLs and response descriptions may contain credentials.
+export class BotError extends Error {}
+
+function validateTelegramToken(token) {
+  if (typeof token !== 'string' || !/^[1-9]\d{0,19}:[A-Za-z0-9_-]{1,256}$/.test(token)) {
+    throw new BotError('Enter the bot token from Telegram’s BotFather.')
+  }
+}
+
+function validateIdentity({ platform, token }) {
+  if (platform === 'telegram') return validateTelegramToken(token)
+  if (platform !== 'discord') throw new BotError('Choose Discord or Telegram.')
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_.-]{1,256}$/.test(token)) {
+    throw new BotError('Enter the raw Discord bot token without the Bot prefix.')
+  }
+}
+
+function topicId(value) {
+  if (value == null || value === '') return null
+  const text = typeof value === 'string' ? value.trim() : value
+  if ((typeof text !== 'number' && typeof text !== 'string') ||
+      !/^[1-9]\d{0,9}$/.test(text) || Number(text) > 2147483647) {
+    throw new BotError('Enter a positive numeric Telegram topic ID.')
+  }
+  return Number(text)
+}
+
+// Only the provider can authenticate a token. Reject mistakes and unsafe URL or
+// header characters locally before making any requests.
+export function validateBot(bot) {
+  const { platform, target, threadId } = bot ?? {}
+  validateIdentity(bot ?? {})
+  const topic = topicId(threadId)
+  if (platform === 'discord') {
+    if (topic != null) throw new BotError('Topic IDs apply only to Telegram forum groups.')
+    if (typeof target !== 'string' || !/^[1-9]\d{0,19}$/.test(target)) {
+      throw new BotError('Enter a Discord channel ID or channel link.')
+    }
+  } else if (typeof target !== 'string' || !(/^-[1-9]\d{0,15}$/.test(target) && chatId(Number(target))) &&
+      !/^@[A-Za-z0-9_]{1,32}$/.test(target)) {
+    throw new BotError('Enter a negative Telegram group ID or a public @username.')
+  }
+}
+
+function providerError(service, status, retryAfter) {
+  if (status === 429) {
+    const error = new BotError(`${service} rate limit reached. Try again later.`)
+    const seconds = Number(retryAfter)
+    if (Number.isFinite(seconds) && seconds > 0) error.retryAfterSeconds = Math.ceil(seconds)
+    return error
+  }
+  if (status === 401) return new BotError(`${service} rejected this bot token.`)
+  if (status === 403) return new BotError(`Check that the ${service} bot can view and post in this destination.`)
+  if (status === 400 || status === 404) return new BotError(`Check the ${service} bot token and destination ID.`)
+  return new BotError(`${service} did not confirm the request. Check the destination before retrying.`)
+}
+
+async function request(bot, path, body, fetchImpl) {
+  const discord = bot.platform === 'discord'
+  const service = discord ? 'Discord' : 'Telegram'
+  const url = discord
+    ? `https://discord.com/api/v10/${path}`
+    : `https://api.telegram.org/bot${bot.token}/${path}`
+  const headers = {}
+  if (discord) {
+    headers.Authorization = `Bot ${bot.token}`
+    headers['User-Agent'] = 'DiscordBot (http://localhost:3912, 1.0) Relay'
+  }
+  if (body) headers['Content-Type'] = 'application/json'
+
+  let response
+  let data
+  try {
+    response = await fetchImpl(url, {
+      method: body ? 'POST' : 'GET',
+      headers,
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
+    })
+    data = await response.json().catch(() => null)
+  } catch {
+    // Network exceptions may contain Telegram's token-bearing request URL.
+    throw new BotError(`Could not reach ${service}. Check the destination before retrying.`)
+  }
+
+  if (!response.ok || !data || (!discord && data.ok !== true)) {
+    const status = response.ok ? data?.error_code : response.status
+    if (path === 'getUpdates' && status === 409) {
+      throw new BotError('Another service is receiving bot updates. Enter the chat ID manually or use a dedicated bot.')
+    }
+    if (path === 'sendMessage' && body?.message_thread_id && (status === 400 || status === 404)) {
+      throw new BotError('Telegram rejected this topic. Check the group, topic ID and posting permissions.')
+    }
+    const retryAfter = data?.parameters?.retry_after ?? data?.retry_after ?? response.headers.get('retry-after')
+    throw providerError(service, status, retryAfter)
+  }
+  return discord ? data : data.result
+}
+
+const supportedChats = new Set(['group','supergroup','channel'])
+const chatId = value => Number.isSafeInteger(value) && value < 0
+
+// Process only the immediate chat of a group/channel update. Never copy entire
+// objects, sender details, nested forwarded messages, titles or update IDs.
+function chatChoices(updates) {
+  const seen = new Set()
+  const chats = []
+  function remember(id, type, unavailable) {
+    if (!chatId(id) || !supportedChats.has(type) || seen.has(id)) return
+    seen.add(id)
+    if (!unavailable) chats.push({id:String(id),type})
+  }
+  for (const update of updates.slice(0,100).reverse()) {
+    const membership = update?.my_chat_member
+    const event = membership ?? update?.message ?? update?.channel_post ?? update?.edited_message ?? update?.edited_channel_post
+    const chat = event?.chat
+    if (!chatId(chat?.id) || !supportedChats.has(chat.type)) continue
+    if (chatId(event.migrate_to_chat_id)) {
+      seen.add(chat.id)
+      remember(event.migrate_to_chat_id,'supergroup',false)
+      continue
+    }
+    if (chatId(event.migrate_from_chat_id)) seen.add(event.migrate_from_chat_id)
+    const member = membership?.new_chat_member
+    remember(chat.id,chat.type,member?.status === 'left' || member?.status === 'kicked' || member?.is_member === false)
+  }
+  return chats
+}
+
+export async function discoverTelegramChats({token, dedicated}, fetchImpl = fetch) {
+  if (dedicated !== true) throw new BotError('Confirm this bot has no other update reader before looking for chats.')
+  const bot = {platform:'telegram', token:typeof token === 'string' ? token.trim() : ''}
+  validateTelegramToken(bot.token)
+  const hook = await request(bot, 'getWebhookInfo', undefined, fetchImpl)
+  if (hook?.url !== '') {
+    throw new BotError('Relay could not confirm this bot is free of webhooks. Keep the existing integration and enter a chat ID manually.')
+  }
+  // One explicit, non-blocking read. Supplying offset could acknowledge or
+  // discard updates. Supplying allowed_updates would change provider settings.
+  const updates = await request(bot, 'getUpdates', {limit:100,timeout:0}, fetchImpl)
+  if (!Array.isArray(updates)) throw new BotError('Telegram did not return an update list. Enter the chat ID manually.')
+  return {chats:chatChoices(updates), limited:updates.length >= 100}
+}
+
+// t.me links are parsed locally, never fetched. A topic root ends in its ID.
+// For a linked message use the path's thread component or the thread query
+// parameter, never the message ID as a substitute for an explicit thread.
+function telegramLink(target) {
+  const invalid = () => { throw new BotError('Use a Telegram group or topic link without an invitation, comment or reply.') }
+  const match = target.match(/^(?:https:\/\/)?t\.me\/(c\/[1-9]\d{0,12}|[A-Za-z][A-Za-z0-9_]{3,31})(?:\/([1-9]\d{0,9})(?:\/([1-9]\d{0,9}))?)?\/?(?:\?([^#\s]+))?$/i)
+  if (!match) invalid()
+  const [, address, first, second, query] = match
+  const internal = address.includes('/')
+  if ((internal && !first) || /^(joinchat|addlist|share|proxy|login|addstickers|addemoji|boost|invoice|contact|resolve)$/i.test(address)) invalid()
+  // Telegram's channel namespace is an arithmetic offset. A "-100" prefix
+  // only gives the same answer for ten-digit internal IDs.
+  if (internal && Number(address.slice(2)) > 997852516352) invalid()
+  const chat = internal ? String(-1000000000000 - Number(address.slice(2))) : '@' + address
+  const firstId = topicId(first)
+  if (second) topicId(second) // Validate the message ID before ignoring it.
+  let fromQuery = null
+  if (query) {
+    if (!first) invalid()
+    for (const part of query.split('&')) {
+      if (part === 'single') continue
+      if (fromQuery != null || !/^thread=[1-9]\d{0,9}$/.test(part)) invalid()
+      fromQuery = topicId(part.slice(7))
+    }
+  }
+  if (second && fromQuery != null && firstId !== fromQuery) invalid()
+  return { target:chat, threadId:fromQuery ?? firstId }
+}
+
+function normalizeDestination(input) {
+  const platform = input?.platform
+  const token = typeof input?.token === 'string' ? input.token.trim() : ''
+  let target = typeof input?.target === 'string' ? input.target.trim() : ''
+  let threadId = topicId(input?.threadId)
+  // Parse links locally. Only IDs can reach the channel endpoints below.
+  if (platform === 'discord') {
+    const link = target.match(/^https:\/\/discord\.com\/channels\/[1-9]\d{0,19}\/([1-9]\d{0,19})\/?$/i)
+    if (link) target = link[1]
+  } else if (platform === 'telegram') {
+    if (chatId(input.target)) target = String(input.target)
+    if (/^(?:https:\/\/)?t\.me\//i.test(target)) {
+      const link = telegramLink(target)
+      if (link.threadId != null && threadId != null && threadId !== link.threadId) {
+        throw new BotError('The topic ID does not match the Telegram link.')
+      }
+      target = link.target
+      threadId ??= link.threadId
+    }
+  }
+  return {platform,token,target,threadId}
+}
+
+async function identity(bot, fetchImpl) {
+  const discord = bot.platform === 'discord'
+  const service = discord ? 'Discord' : 'Telegram'
+  const me = await request(bot, discord ? 'users/@me' : 'getMe', undefined, fetchImpl)
+  if ((discord ? me?.bot : me?.is_bot) !== true || typeof me.username !== 'string' || !me.username.trim()) {
+    throw new BotError(`Use a ${service} bot account.`)
+  }
+  if (me.id == null) return {name:me.username}
+  if (!(typeof me.id === 'string' || Number.isSafeInteger(me.id)) || !/^[1-9]\d{0,19}$/.test(me.id)) {
+    throw new BotError(`Could not verify the ${service} bot identity.`)
+  }
+  return {name:me.username,providerId:String(me.id)}
+}
+
+export async function checkIdentity(input, fetchImpl = fetch) {
+  const bot = {platform:input?.platform,token:typeof input?.token === 'string' ? input.token.trim() : ''}
+  validateIdentity(bot)
+  const result = await identity(bot,fetchImpl)
+  if (!result.providerId) throw new BotError('Could not verify the bot account ID.')
+  return result
+}
+
+// Read-only checks verify identity and group visibility. Posting still requires
+// the bot to retain send permission at delivery time.
+export async function checkBot(input, fetchImpl = fetch) {
+  const bot = normalizeDestination(input)
+  validateBot(bot)
+  const me = await identity(bot, fetchImpl)
+  if (bot.platform === 'discord') {
+    const channel = await request(bot, `channels/${bot.target}`, undefined, fetchImpl)
+    if (typeof channel.name !== 'string' || !channel.name || ![0, 5, 10, 11, 12].includes(channel.type)) {
+      throw new BotError('Choose a Discord text channel, announcement channel or thread.')
+    }
+    return { ...me, group: channel.name, ...(bot.target !== input.target && {target:bot.target}) }
+  }
+  const chat = await request(bot, 'getChat', { chat_id: bot.target }, fetchImpl)
+  if (typeof chat?.title !== 'string' || !chat.title || !chatId(chat.id) || !supportedChats.has(chat.type) ||
+      (bot.target.startsWith('-') && bot.target !== String(chat.id))) {
+    throw new BotError('Choose a Telegram group or channel.')
+  }
+  if (bot.threadId != null && (chat.type !== 'supergroup' || chat.is_forum !== true)) {
+    throw new BotError('Choose a Telegram forum supergroup for a topic destination.')
+  }
+  return { ...me, group: chat.title, target: String(chat.id), ...(bot.threadId != null && {threadId:bot.threadId}) }
+}
+
+function formatPost(post, discord) {
+  const handle = post.handle ? `@${post.handle}` : ''
+  const author = post.authorName && handle ? `${post.authorName} (${handle})` : post.authorName || handle
+  const preview = [author, post.text].filter(Boolean).join('\n\n')
+  if (!preview) return post.url
+
+  // Escape Discord formatting. A zero-width space after @ keeps X handles from
+  // being interpreted as unrelated Telegram usernames.
+  const text = discord
+    ? preview.replace(/[\\`*_~|<>[\]]/g, '\\$&')
+    : preview.replaceAll('@', '@\u200B')
+  const limit = (discord ? 2000 : 4096) - post.url.length - 2
+  const excerpt = text.length > limit
+    ? text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
+    : text
+  return `${excerpt}\n\n${post.url}`
+}
+
+export async function sendPost(bot, post, fetchImpl = fetch) {
+  validateBot(bot)
+  if (bot.platform === 'discord') {
+    // Discord can suppress duplicate creates after a short-lived network failure.
+    const nonce = createHash('sha256').update(`${bot.target}/${post.id}`).digest('hex').slice(0, 25)
+    const sent = await request(bot, `channels/${bot.target}/messages`, {
+      content: formatPost(post, true),
+      allowed_mentions: { parse: [] },
+      nonce,
+      enforce_nonce: true,
+    }, fetchImpl)
+    if (!sent.id) throw providerError('Discord')
+    return sent.id
+  }
+  const sent = await request(bot, 'sendMessage', {
+    chat_id: bot.target,
+    ...(topicId(bot.threadId) != null && {message_thread_id:Number(bot.threadId)}),
+    text: formatPost(post, false),
+    link_preview_options: { url: post.url },
+  }, fetchImpl)
+  if (!sent?.message_id) throw providerError('Telegram')
+  return String(sent.message_id)
+}

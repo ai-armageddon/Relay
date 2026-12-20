@@ -1,0 +1,192 @@
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { extname, resolve, sep } from 'node:path'
+import { Accounts } from './accounts.js'
+import { Pipeline, fail } from './pipeline.js'
+import { BotError, checkBot, checkIdentity, discoverTelegramChats } from './bots.js'
+import { isIP } from 'node:net'
+
+const root = fileURLToPath(new URL('../dist/', import.meta.url))
+const types = { '.css':'text/css', '.js':'text/javascript', '.html':'text/html', '.svg':'image/svg+xml', '.woff2':'font/woff2', '.webp':'image/webp', '.txt':'text/plain; charset=utf-8' }
+
+async function serveFile(path, res) {
+  const full = resolve(root, path === '/' ? 'index.html' : path.slice(1))
+  const type = path === '/relay-extension.zip' ? 'application/zip' : types[extname(full)]
+  if (!full.startsWith(root) || !type || full.includes(sep+'..')) fail(404, 'Page not found.')
+  const file = await readFile(full).catch(() => fail(404, 'Page not found.'))
+  res.setHeader('Content-Type', type)
+  res.end(file)
+}
+
+async function readJSON(req) {
+  if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) fail(415, 'Expected JSON.')
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 160000) fail(413, 'Request too large.')
+    chunks.push(chunk)
+  }
+  let data
+  try { data = JSON.parse(Buffer.concat(chunks)) } catch {}
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, 'Expected a JSON object.')
+  return data
+}
+
+export function clientAddress(req, trustLoopbackProxy) {
+  const remote = req.socket.remoteAddress
+  const forwarded = req.headers['x-real-ip']
+  if (trustLoopbackProxy && ['127.0.0.1','::1'].includes(remote) && typeof forwarded === 'string' && isIP(forwarded)) return forwarded
+  return remote
+}
+
+export async function createApp(db, options) {
+  const { demo = false, origin, setup, trustLoopbackProxy } = options
+  const accounts = new Accounts(db)
+  const queue = new Pipeline(db, { ...options, accounts,
+    check:options.check ?? (bot => checkBot(bot, options.botFetch)),
+    checkIdentity:options.checkIdentity ?? (bot => checkIdentity(bot, options.botFetch)),
+  })
+  let findingChats = false
+  if (demo && !accounts.count()) await (await import('./demo.js')).seed(accounts, queue)
+  let setupCode = options.setupCode
+  if (setup) {
+    if (accounts.count()) setup.clear()
+    else setupCode = setup.read()
+  }
+  const attempts = new Map()
+  const cookie = demo ? 'relay_demo' : 'relay'
+  const setSession = (res, value) => res.setHeader('Set-Cookie',
+    cookie + '=' + value + '; HttpOnly; Path=/; SameSite=Strict; Max-Age=' + (value ? 1209600 : 0) +
+    (origin?.startsWith('https:') ? '; Secure' : ''))
+
+  async function api(req, res, path) {
+    const method = req.method
+    const { authorization, origin: source } = req.headers
+    const session = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie+'='))?.slice(cookie.length+1)
+    const isKey = authorization !== undefined
+    if (!isKey && method !== 'GET' && source && source !== (origin || 'http://'+req.headers.host)) {
+      fail(403, 'Open the portal at its configured address.')
+    }
+    const body = method === 'GET' ? {} : await readJSON(req)
+    // Resolve the principal after the last asynchronous body read. Removal,
+    // key revocation, or grant changes while uploading take effect here.
+    const user = isKey ? accounts.fromKey(/^Bearer (\S+)$/i.exec(authorization)?.[1]) : accounts.session(session)
+    if (isKey && !user) fail(401, 'Invalid extension key. Reconnect in extension options.')
+    const undo = path.match(/^\/api\/posts\/([a-f0-9-]+)\/undo$/)
+    if (method === 'GET' && path === '/api/extension' && isKey) return { username: user.username }
+    if (method === 'POST' && user && path === '/api/posts') {
+      const { url, authorName, handle, text, imageUrl, avatarUrl, targets, hold } = body
+      return queue.add({ url, authorName, handle, text, imageUrl, avatarUrl, targets, hold }, user.id)
+    }
+    if (method === 'POST' && user && undo) {
+      queue.undo(undo[1], body.undoToken, user.id)
+      return {}
+    }
+    if (isKey) fail(403, 'Sign in to the portal for this action.')
+    if (method === 'GET' && path === '/api/state') {
+      const info = { user, demo, setup: !accounts.count(), needsCode: !accounts.count() && !!setupCode }
+      if (!user) return info
+      const scope = queue.scope(user.id)
+      const bots = queue.bots().filter(bot => scope.ids.has(bot.id))
+      const {buffer,paused,deliveryEnabled,manualOnly} = queue.config()
+      return { ...info, buffer, paused, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
+        users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
+        posts: queue.list(scope),
+        bots: user.admin ? bots : bots.map(({id,platform,group}) => ({id,platform,group})) }
+    }
+    if (method === 'POST' && ['/api/setup','/api/login'].includes(path)) {
+      const ip = clientAddress(req, trustLoopbackProxy)
+      const now = Date.now()
+      for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k)
+      const tracker = attempts.get(ip) || { until: now + 60000, count: 0 }
+      if (++tracker.count > 15) fail(429, 'Too many attempts. Wait a minute and try again.')
+      attempts.set(ip, tracker)
+      if (path === '/api/setup') {
+        if (accounts.count()) fail(409, 'An administrator already exists.')
+        if (!setupCode || body.code !== setupCode) fail(403, 'Enter the code from the private setup file.')
+        await accounts.create(body.username, body.password, { firstOnly:true })
+        setupCode = undefined
+        setup?.clear()
+      }
+      const login = await accounts.login(body.username, body.password)
+      attempts.delete(ip)
+      accounts.logout(session)
+      setSession(res, login.session)
+      return {}
+    }
+    if (!user) fail(401, 'Sign in to continue.')
+    const immediate = path.match(/^\/api\/posts\/([a-f0-9-]+)\/send-now$/)
+    if (method === 'POST' && immediate) return queue.sendNow(immediate[1],user.id,body)
+    if (method === 'POST' && path === '/api/logout') {
+      accounts.logout(session)
+      setSession(res, '')
+    } else if (path === '/api/key' && method === 'POST') {
+      return { key: accounts.issueKey(user.id) }
+    } else if (path === '/api/key' && method === 'DELETE') {
+      accounts.revokeKey(user.id)
+    } else if (path === '/api/settings' && method === 'PATCH') {
+      if (!user.admin) fail(403, 'Only the owner can change pipeline settings.')
+      queue.settings(body)
+    } else if (/^\/api\/posts\/[a-f0-9-]+$/.test(path) && ['PATCH','DELETE'].includes(method)) {
+      const id = path.split('/').pop()
+      if (method === 'DELETE') queue.remove(id,user.id)
+      else queue.edit(id,body,user.id)
+    } else {
+      if (!user.admin) fail(403, 'Administrator access required.')
+      if (method === 'POST' && ['/api/bots/telegram/chats','/api/bots/check'].includes(path)) {
+        if (demo) fail(403, 'The demo uses sample destinations only.')
+        const discover = path === '/api/bots/telegram/chats'
+        if (discover && findingChats) fail(409, 'A chat lookup is already running. Please wait.')
+        if (discover) findingChats = true
+        try {
+          if (discover) return await discoverTelegramChats(queue.destinations.resolve({...body,platform:'telegram'}), options.botFetch)
+          const {group,target,threadId} = await queue.destinations.verify(queue.destinations.resolve(body))
+          return {group,target,...(threadId!=null && {threadId})}
+        } catch (e) {
+          if (e.status) throw e
+          fail(400, e instanceof BotError ? e.message : 'Could not check this destination. Try again.')
+        } finally {
+          if (discover) findingChats = false
+        }
+      }
+      const access = path.match(/^\/api\/users\/([a-f0-9-]+)\/access$/)
+      const account = path.match(/^\/api\/bot-accounts\/([a-f0-9-]+)$/)
+      const destination = path.match(/^\/api\/bots\/([a-f0-9-]+)$/)
+      if (access && method === 'PATCH') queue.changeAccess(access[1],body.botIds)
+      else if (account && method === 'PATCH') await queue.destinations.editAccount(account[1],body)
+      else if (destination && method === 'PATCH') await queue.destinations.editRoute(destination[1],body)
+      else if (path === '/api/users' && method === 'POST') await accounts.create(body.username, body.password,{botIds:body.botIds})
+      else if (path === '/api/bots' && method === 'POST') await queue.connect(body)
+      else if (/^\/api\/users\/[a-f0-9-]+$/.test(path) && method === 'DELETE') queue.removeMember(path.split('/').pop())
+      else if (/^\/api\/bots\/[a-f0-9-]+$/.test(path) && method === 'DELETE') queue.disconnect(path.split('/').pop())
+      else fail(404, 'Unknown request.')
+    }
+    return {}
+  }
+
+  const server = createServer(async (req, res) => {
+    const json = (status, data) => {
+      res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8' })
+      res.end(JSON.stringify(data))
+    }
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Referrer-Policy','no-referrer')
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https://pbs.twimg.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+    try {
+      const path = req.url.split('?')[0]
+      if (demo && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host)) fail(403,'Local demo only.')
+      if (path === '/healthz' && ['GET','HEAD'].includes(req.method)) {
+        const ready = db.prepare('SELECT 1 FROM settings WHERE id=1').get()
+        json(ready ? 200 : 503, { status:ready ? 'ok' : 'unavailable' })
+      } else if (path.startsWith('/api/')) json(200, await api(req, res, path))
+      else await serveFile(path, res)
+    } catch (err) {
+      if (!err.status) console.error('Unexpected request failure', err.code || err.name)
+      json(err.status || 500, { error: err.status ? err.message : 'Unexpected server error.' })
+    }
+  })
+  return { server, queue, accounts }
+}

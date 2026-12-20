@@ -1,0 +1,103 @@
+/* Reserve one slot at the end of the native row. Keep the layout of reply,
+   repost, like, analytics, bookmark and Share under X's own flex rules. */
+.relay-x-actions {
+  --relay-x-size: 32px;
+  box-sizing: border-box;
+  padding-inline-end: calc(var(--relay-x-inset, 0px) + var(--relay-x-size) + 3px) !important;
+}
+.relay-x-actions.relay-x-static { position: relative }
+.relay-x-actions > .relay-x-button {
+  all: unset;
+  position: absolute;
+  align-self: center;
+  inset-inline-end: var(--relay-x-inset, 0px);
+  box-sizing: border-box;
+  width: var(--relay-x-size);
+  height: var(--relay-x-size);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  cursor: pointer;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+.relay-x-button::before, .relay-x-button svg { grid-area: 1 / 1; pointer-events: none }
+.relay-x-button::before {
+  content: '';
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #dd421d;
+  transition: background-color .15s, box-shadow .15s;
+}
+.relay-x-button svg {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.25;
+}
+.relay-x-button:is(:hover,:focus-visible)::before {
+  background: #bf3210;
+  box-shadow: 0 0 0 3px #ff603c33;
+}
+.relay-x-actions > .relay-x-button:focus-visible, .relay-x-toast button:focus-visible {
+  outline: 2px solid #ff6c43;
+  outline-offset: 1px;
+}
+.relay-x-actions > .relay-x-button:disabled { opacity: .65; cursor: progress }
+.relay-x-tooltip {
+  position: fixed;
+  z-index: 2147483647;
+  padding: 7px 11px;
+  color: #fff;
+  background: #141b22;
+  border: 1px solid #ffffff38;
+  box-shadow: 0 2px 8px #0003;
+  border-radius: 7px;
+  font: 650 13px/1.35 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (max-width: 480px) {
+  .relay-x-actions { --relay-x-size: 28px }
+  .relay-x-button::before { width: 24px; height: 24px }
+}
+@media (forced-colors: active) {
+  .relay-x-actions > .relay-x-button { color: ButtonText; border: 1px solid ButtonText }
+  .relay-x-actions > .relay-x-button:focus-visible { outline-color: Highlight }
+}
+.relay-x-stack {
+  position: fixed;
+  z-index: 2147483647;
+  inset: auto 12px max(72px, 8vh);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.relay-x-toast {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  background: #192028;
+  color: white;
+  font: 500 14px/1.4 system-ui, sans-serif;
+  border-radius: 12px;
+  box-shadow: 0 3px 20px #0003;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.relay-x-toast button {
+  all: unset;
+  border-radius: 7px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 5px 10px;
+  background: #ffffff24;
+}
+.relay-x-toast button:hover { background: #ffffff40 }

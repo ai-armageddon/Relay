@@ -1,0 +1,176 @@
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+
+const scryptAsync = promisify(scrypt);
+const sessionLifetime = 14 * 24 * 60 * 60 * 1000;
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
+function validUsername(name) {
+  return typeof name === 'string' && /^[A-Za-z0-9_.-]{3,32}$/.test(name);
+}
+
+function validPassword(password) {
+  if (typeof password !== 'string' || password.length > 512) return false;
+  const length = [...password].length;
+  return length >= 10 && length <= 256;
+}
+
+function hashPassword(password, salt) {
+  return scryptAsync(password, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
+}
+
+// Sessions and extension keys are independent random secrets. Only store their digests.
+function digest(token) {
+  return createHash('sha256').update(token).digest();
+}
+
+function profile(row) {
+  return row ? { id: row.id, username: row.username, admin: Boolean(row.admin) } : null;
+}
+
+export class Accounts {
+  constructor(db) {
+    this.db = db;
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY NOT NULL,
+        username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        admin INTEGER NOT NULL,
+        salt BLOB NOT NULL,
+        password_hash BLOB NOT NULL,
+        extension_hash BLOB UNIQUE
+      );
+      CREATE TABLE IF NOT EXISTS account_sessions (
+        digest BLOB PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        expires INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS account_sessions_expires ON account_sessions(expires);
+    `);
+  }
+
+  count() {
+    return this.db.prepare('SELECT count(*) AS total FROM accounts').get().total;
+  }
+
+  list() {
+    return this.db.prepare('SELECT id, username, admin FROM accounts ORDER BY admin DESC, username')
+      .all().map(profile);
+  }
+
+  async create(username, password, { firstOnly = false, botIds } = {}) {
+    if (!validUsername(username)) {
+      fail(400, 'Use 3–32 letters (A–Z), numbers, underscores, dots or hyphens for the username.');
+    }
+    if (!validPassword(password)) fail(400, 'Use 10–256 characters for the password.');
+
+    const salt = randomBytes(16);
+    const hash = await hashPassword(password, salt);
+    // Check setup and assign the admin role in the same write, after asynchronous hashing.
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare(`
+        INSERT INTO accounts (id, username, salt, password_hash, admin)
+        SELECT ?, ?, ?, ?, NOT EXISTS (SELECT 1 FROM accounts)
+        WHERE ? = 0 OR NOT EXISTS (SELECT 1 FROM accounts)
+        ON CONFLICT(username) DO NOTHING
+        RETURNING id, username, admin
+      `).get(randomUUID(), username, salt, hash, Number(firstOnly));
+      if (!row) fail(409, firstOnly ? 'Setup is already complete.' : 'That username is already in use.');
+      if (botIds !== undefined) this.replaceDestinations(row.id, botIds);
+      this.db.exec('COMMIT');
+      return profile(row);
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  // Called inside the same transaction as login creation or pending-work cleanup.
+  replaceDestinations(id, botIds) {
+    const member = this.db.prepare('SELECT admin FROM accounts WHERE id=?').get(id);
+    if (!member) fail(404, 'Member not found.');
+    if (member.admin) fail(403, 'The owner always has access to all destinations.');
+    if (!Array.isArray(botIds) || !botIds.every(value => typeof value === 'string') ||
+        new Set(botIds).size !== botIds.length) fail(400, 'Choose a list of distinct destinations.');
+    this.db.prepare('DELETE FROM member_destinations WHERE memberId=?').run(id);
+    const add = this.db.prepare(`INSERT INTO member_destinations (memberId,botId)
+      SELECT ?,id FROM bots WHERE id=? AND accountId IS NOT NULL`);
+    for (const botId of botIds) {
+      if (!add.run(id,botId).changes) fail(400, 'Choose currently connected destinations.');
+    }
+  }
+
+  async login(username, password) {
+    const invalid = 'Incorrect username or password.';
+    if (!validUsername(username) || !validPassword(password)) fail(401, invalid);
+    const account = this.db.prepare(
+      'SELECT id, username, admin, salt, password_hash FROM accounts WHERE username = ?'
+    ).get(username);
+    // Do the same password derivation for unknown usernames.
+    const hash = await hashPassword(password, account?.salt ?? Buffer.alloc(16));
+    if (!account || !timingSafeEqual(hash, account.password_hash)) fail(401, invalid);
+
+    const session = randomBytes(32).toString('base64url');
+    const now = Date.now();
+    this.db.prepare('DELETE FROM account_sessions WHERE expires <= ?').run(now);
+    const result = this.db.prepare(`
+      INSERT INTO account_sessions (digest, user_id, expires)
+      SELECT ?, id, ? FROM accounts WHERE id = ?
+    `).run(digest(session), now + sessionLifetime, account.id);
+    if (!result.changes) fail(401, invalid);
+    return { user: profile(account), session };
+  }
+
+  session(token) {
+    if (typeof token !== 'string' || !token) return null;
+    return profile(this.db.prepare(`
+      SELECT id, username, admin FROM accounts
+      JOIN account_sessions ON accounts.id = account_sessions.user_id
+      WHERE digest = ? AND expires > ?
+    `).get(digest(token), Date.now()));
+  }
+
+  logout(token) {
+    if (typeof token === 'string' && token) {
+      this.db.prepare('DELETE FROM account_sessions WHERE digest = ?').run(digest(token));
+    }
+  }
+
+  issueKey(userId) {
+    const key = 'relay_' + randomBytes(32).toString('base64url');
+    const result = this.db.prepare('UPDATE accounts SET extension_hash = ? WHERE id = ?')
+      .run(digest(key), userId);
+    if (!result.changes) fail(404, 'User not found.');
+    return key;
+  }
+
+  revokeKey(userId) {
+    this.db.prepare('UPDATE accounts SET extension_hash = NULL WHERE id = ?').run(userId);
+  }
+
+  hasKey(userId) {
+    return Boolean(this.db.prepare('SELECT 1 FROM accounts WHERE id = ? AND extension_hash IS NOT NULL')
+      .get(userId));
+  }
+
+  fromKey(key) {
+    if (typeof key !== 'string' || !key) return null;
+    return profile(this.db.prepare('SELECT id, username, admin FROM accounts WHERE extension_hash = ?')
+      .get(digest(key)));
+  }
+
+  remove(id) {
+    const result = this.db.prepare('DELETE FROM accounts WHERE id = ? AND admin = 0').run(id);
+    if (!result.changes) {
+      if (this.db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(id)) {
+        fail(403, 'The administrator cannot be removed.');
+      }
+      fail(404, 'User not found.');
+    }
+  }
+}

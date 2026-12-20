@@ -1,0 +1,538 @@
+import React, {useEffect, useRef, useState} from 'react'
+import { Check, ChevronRight, Copy, KeyRound, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
+import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
+import { SendNowDialog } from './Board'
+
+const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
+
+function BotAccounts() {
+  const {data,show} = usePortal()
+  const accounts = new Map()
+  for (const bot of data.bots) {
+    // Only an account ID identifies a stored connection. Display names can coincide.
+    const id = bot.accountId ?? bot.id
+    if (!accounts.has(id)) accounts.set(id,[])
+    accounts.get(id).push(bot)
+  }
+  return Array.from(accounts, ([id,destinations]) => {
+    const {accountId,platform,name} = destinations[0]
+    const heading = brand(platform)+' · '+name
+    function disconnect(bot) {
+      const effect = destinations.length === 1
+        ? 'This is the last destination for '+heading+'. Relay will also disconnect this bot account.'
+        : 'This removes only this destination from '+heading+'. Other destinations will stay connected.'
+      show('confirm',{title:'Disconnect '+bot.group+'?',
+        message:effect+' Pending deliveries here will be canceled. Posts with no remaining destinations move to On hold.',
+        path:'/bots/'+bot.id,label:'Disconnect'})
+    }
+    return <div className="bot-account" key={id} role="group" aria-label={heading}>
+      <div className="setting-item account-heading">
+        <div className={'logo '+platform}><BrandIcon platform={platform} size={21}/></div>
+        <b>{heading}</b>
+        {accountId && <div className="row account-controls">
+          <button className="icon" aria-label={'Edit account '+name} title="Edit bot account" onClick={()=>show('editAccount',{account:destinations[0]})}><Pencil size={16}/></button>
+          <button className="button" onClick={()=>show('bot',{accountId})}>
+            <Plus size={15}/>{addLabel(platform)}
+          </button>
+        </div>}
+      </div>
+      <ul className="account-destinations">
+        {destinations.map(bot => <li className="row between" key={bot.id}>
+          <div><b>{bot.group}</b><small>{bot.target}</small></div>
+          <div className="row account-controls">
+            {accountId && <button className="icon" aria-label={'Edit destination '+bot.group} title="Edit destination" onClick={()=>show('editDestination',{destination:bot})}><Pencil size={16}/></button>}
+            <button className="icon" title={'Disconnect '+bot.group+' from '+name} onClick={()=>disconnect(bot)}><Trash2 size={17}/></button>
+          </div>
+        </li>)}
+      </ul>
+    </div>
+  })
+}
+
+export function Settings() {
+  const { data, show } = usePortal()
+  const admin = data.user.admin
+  return <div className="narrow settings">
+    <div className="title-row"><h1>Settings</h1></div>
+    <section>
+      <div className="between row"><h2><Timer size={20}/>Post buffer</h2>
+        {admin ? <button onClick={() => show('buffer')} className="button">{interval(data.buffer)}<ChevronRight size={15}/></button>
+          : <b>{interval(data.buffer)}</b>}
+      </div>
+      <p>Time between automatic posts. Posts with a custom date and time keep their schedule.</p>
+    </section>
+    <section>
+      <div className="between row"><h2><Radio size={20}/>Destinations</h2>
+        {admin && <button className="button" onClick={() => show('bot')}><Plus size={16}/>Connect bot</button>}
+      </div>
+      {data.demo && <p>Delivery is simulated in this demo.</p>}
+      <p>{admin ? 'Connect a bot or add channels, chats and forum topics to a saved bot. New posts default to all your destinations. Assign member access under Team.'
+        : data.bots.length ? 'New posts use your assigned destinations by default. You can change your choices on each post.'
+        : 'No destinations assigned. You can save posts on hold and ask the administrator for access.'}</p>
+      {admin ? <BotAccounts/> : data.bots.map(bot => <div className="setting-item" key={bot.id}>
+        <div className={'logo '+bot.platform}><BrandIcon platform={bot.platform} size={21}/></div>
+        <div><b>{brand(bot.platform)} · {bot.group}</b></div>
+      </div>)}
+    </section>
+    <section>
+      <h2><Puzzle size={19}/>Chrome extension</h2>
+      <p><a className="small-link" href="/relay-extension.zip" download>Download the extension</a> and unzip it. In Chrome’s extensions page, enable Developer mode and choose Load unpacked. Select the unzipped folder.</p>
+      <p>In Relay’s extension options, enter this portal URL and your personal key, then choose Test &amp; save.</p>
+      <div className="setting-item"><KeyRound size={19}/><div><b>{location.origin}</b><small>{data.hasKey ? 'Your extension key is active' : 'No key created'}</small></div>
+        <div className="row actions">{data.hasKey && <button className="icon" title="Revoke key" onClick={() => show('confirm',{title:'Revoke extension key?', message:'Your extension will need a new key to send posts.', path:'/key', label:'Revoke'})}><Trash2 size={17}/></button>}
+          <button className="button" onClick={() => show('key')}>{data.hasKey ? 'Replace key' : 'Create key'}</button>
+        </div>
+      </div>
+    </section>
+    {admin && <section>
+      <div className="row between"><h2><Users size={20}/>Team</h2><button onClick={() => show('user')} className="button"><Plus size={16}/>Add login</button></div>
+      <p>Choose which destinations each member can see and use in Relay and the Chrome extension. New destinations need a separate grant.</p>
+      {data.users.map(user => {
+        const groups = data.bots.filter(bot => user.botIds?.includes(bot.id)).map(bot => [brand(bot.platform),bot.name,bot.group].join(' · '))
+        return <div key={user.id} className="setting-item team-row">
+          <span className="avatar fallback">{user.username[0].toUpperCase()}</span>
+          <div className="team-info"><b>{user.username}</b>
+            <small>{user.admin ? 'Administrator · All current and future destinations' : 'Member · '+(groups.join(', ') || 'No destinations')}</small>
+          </div>
+          {!user.admin && <div className="row actions">
+            <button className="button" aria-label={'Edit access for '+user.username} onClick={() => show('user',{member:user})}>Edit access</button>
+            <button className="icon" title={'Remove '+user.username} onClick={() => show('confirm',{title:'Remove '+user.username+'?', message:'Their sessions and extension key will expire immediately. Relay cancels their pending deliveries. Messages already sent or in progress cannot be recalled.',path:'/users/'+user.id,label:'Remove'})}><Trash2 size={17}/></button>
+          </div>}
+        </div>
+      })}
+    </section>}
+  </div>
+}
+
+function MemberAccess({member}) {
+  const {data,submit,busy} = usePortal()
+  const initialIds = member?.botIds ?? []
+  const [selectedIds,setSelectedIds] = useState(initialIds)
+  const botIds = data.bots.filter(bot => selectedIds.includes(bot.id)).map(bot => bot.id)
+  const revoking = initialIds.some(id => !botIds.includes(id))
+  const current = member && data.users.find(user => user.id === member.id)
+  const currentIds = current?.botIds ?? []
+  const stale = member && (!current || current.admin || currentIds.length !== initialIds.length ||
+    currentIds.some(id => !initialIds.includes(id)))
+
+  function save(event) {
+    event.preventDefault()
+    if (stale || busy) return
+    if (member) return submit('/users/'+member.id+'/access','PATCH',{botIds},'Destination access updated')
+    const credentials = Object.fromEntries(new FormData(event.currentTarget))
+    submit('/users','POST',{...credentials,botIds},'Login added')
+  }
+
+  return <Dialog title={member ? 'Edit access for '+member.username : 'Add login'}>
+    <form method="post" onSubmit={save}>
+      {!member && <Credentials/>}
+      <fieldset disabled={busy || stale}>
+        <legend>Destination access</legend>
+        {data.bots.length ? <div className="access-options">
+          {data.bots.map(bot => <label key={bot.id} className={'access-option '+bot.platform}>
+            <input type="checkbox" checked={selectedIds.includes(bot.id)} onChange={() => setSelectedIds(ids=>flip(ids,bot.id))}/>
+            <BrandIcon platform={bot.platform} size={18}/>
+            <span>{brand(bot.platform)} · {bot.group}<small>{bot.name} · {bot.target}</small></span>
+          </label>)}
+        </div> : <small>Connect a bot under Destinations to grant access later.</small>}
+        <small>{botIds.length ? 'This member can see and use the selected destinations. Their extension sends to all selected destinations by default.' : 'With no destinations, this member can only save posts on hold.'}</small>
+      </fieldset>
+      {stale ? <p role="alert" className="error">This login or its access changed. Close this dialog and review the current settings.</p>
+        : revoking && <p role="status" className="access-warning">Removing access cancels this member’s pending deliveries to the unchecked destinations. Messages already sent or in progress cannot be recalled.</p>}
+      <Footer label={member ? 'Save access':'Add login'} disabled={stale}/>
+    </form>
+  </Dialog>
+}
+
+function NoDestinations() {
+  const {data} = usePortal()
+  return data.user.admin ? <a href="#settings" className="small-link">Connect a bot in Settings</a>
+    : <small>No destinations assigned. Ask the administrator for access to schedule posts.</small>
+}
+
+function Schedule({ post }) {
+  const { data, submit } = usePortal()
+  const [mode,setMode] = useState(post.manual || post.state === 'queued' ? 'manual':'auto')
+  const [time,setTime] = useState(localInput(post.scheduledAt || Date.now()+3600000))
+  const [ids,setIds] = useState(() => selected(post))
+  const active = ids.filter(id => data.bots.some(bot => bot.id === id))
+  return <Dialog title={post.state === 'failed' ? 'Retry delivery' : 'Schedule post'}>
+    <form onSubmit={e => {e.preventDefault(); submit('/posts/'+post.id,'PATCH',{mode,targets:active,scheduledAt:new Date(time).getTime()},'Post scheduled')}}>
+      <div className="choice">
+        <button type="button" aria-pressed={mode==='auto'} onClick={() => setMode('auto')}>Automatic</button>
+        <button type="button" aria-pressed={mode==='manual'} onClick={() => setMode('manual')}>Custom time</button>
+      </div>
+      {mode==='manual' ? <label>Date and time<input type="datetime-local" required value={time} min={localInput(Date.now())} onChange={e=>setTime(e.target.value)}/><small>{Intl.DateTimeFormat().resolvedOptions().timeZone} · Overrides automatic spacing</small></label>
+        : <p>Use the next open slot with a {interval(data.buffer)} buffer.</p>}
+      {data.bots.length ? <fieldset><legend>Destinations</legend>
+        <Targets active={active} deliveries={post.deliveries} onToggle={id => setIds(flip(active,id))}/>
+        {!active.length && <small>Select a destination to schedule this post.</small>}
+      </fieldset> : <NoDestinations/>}
+      <Footer label="Schedule" disabled={!active.length}/>
+    </form>
+  </Dialog>
+}
+
+function Add() {
+  const { data, submit } = usePortal()
+  const [ids,setIds] = useState(() => data.bots.map(b=>b.id))
+  const active = ids.filter(id => data.bots.some(bot => bot.id === id))
+  const [hold,setHold] = useState(!active.length)
+  return <Dialog title="Add post">
+    <form onSubmit={e => {e.preventDefault(); submit('/posts','POST',{...Object.fromEntries(new FormData(e.target)),targets:active,hold},hold || !active.length ? 'Post added to On hold':'Post scheduled')}}>
+      <label>X post link<input required type="url" name="url" placeholder="https://x.com/username/status/…"/></label>
+      <label>Post text (optional)<textarea name="text" rows="3" maxLength="26000" placeholder="Paste the text for the preview and message"/>
+        <small>The extension captures the text and image for you on X.</small></label>
+      {data.bots.length ? <fieldset><legend>Destinations</legend><Targets active={active} onToggle={id => setIds(flip(active,id))}/></fieldset> : <NoDestinations/>}
+      <label className="row check"><input type="checkbox" disabled={!active.length} checked={hold || !active.length} onChange={e=>setHold(e.target.checked)}/>Keep on hold</label>
+      <Footer label="Add post"/>
+    </form>
+  </Dialog>
+}
+
+function BotInstructions({discord}) {
+  return <ol className="bot-steps">
+    {discord ? <>
+      <li>Open or create an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord Developer Portal</a>. Get a new bot’s token under <b>Bot</b>. For an existing bot, use its saved token.</li>
+      <li>Under <b>Installation</b>, use Guild Install with the bot scope. Invite it with View Channel and Send Messages.</li>
+      <li>Turn on Developer Mode in Discord’s Advanced settings. Right-click the channel and choose <b>Copy Channel ID</b>.</li>
+    </> : <>
+      <li>In <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a>, use <b>/mybots</b> to find your bot’s API token or <b>/newbot</b> for a new bot.</li>
+      <li>Add it to the group with permission to send messages. For a channel, grant the bot permission to post as an administrator.</li>
+      <li>Use a public @username, negative chat ID or topic link. For a private destination, try <b>Find chat ID</b> below.</li>
+    </>}
+  </ol>
+}
+
+// Save only edits the user makes in a focused field. Password managers can set
+// DOM values without an input event, so compare again at every request boundary.
+function useBotEntry(onEdit, initial = '') {
+  const element = useRef(null)
+  const accepted = useRef(initial)
+  const [ready,setReady] = useState(Boolean(initial.trim()))
+  const warned = 'Please type or paste this value yourself.'
+
+  function set(value) {
+    const field = element.current
+    if (field.value !== value) field.value = value
+    field.setCustomValidity('')
+    accepted.current = value
+    setReady(Boolean(value.trim()))
+    onEdit(value)
+  }
+  function reject() {
+    set('')
+    element.current.setCustomValidity(warned)
+  }
+  function reconcile() {
+    if (element.current.value !== accepted.current) reject()
+  }
+  useEffect(() => {
+    const field = element.current
+    if (!field) return
+    // Avoid appending a real keystroke to a value silently injected during focus.
+    function beforeInput(event) {
+      if (field.value !== accepted.current) {
+        event.preventDefault()
+        reject()
+      }
+    }
+    field.addEventListener('beforeinput', beforeInput)
+    return () => field.removeEventListener('beforeinput', beforeInput)
+  },[])
+  function input(event) {
+    const {currentTarget:field,nativeEvent} = event
+    const value = field.value.replace(/[\r\n]+$/, '')
+    if (!nativeEvent.isTrusted || document.activeElement !== field ||
+        !/^(insertText|insertFromPaste|insertCompositionText|delete\w+)$/.test(nativeEvent.inputType) ||
+        /[\r\n]/.test(value)) return reject()
+    set(value)
+  }
+  function read() {
+    reconcile()
+    // A deliberately empty optional entry is valid. An unexpected replacement
+    // must abort the action, never silently clear a topic or replace a token.
+    return element.current.reportValidity() ? accepted.current.trim() : null
+  }
+  return {set,read,ready,props:{ref:element,defaultValue:initial,onInput:input,onFocus:reconcile,onBlur:reconcile}}
+}
+
+function BotEntry({entry,label,secret=false,placeholder,optional=false,numeric=false,maxLength}) {
+  const {busy} = usePortal()
+  // Chrome recognizes password + text input pairs as saved portal logins.
+  // Fall back to native password masking where text security is unavailable.
+  const fallback = secret && !globalThis.CSS?.supports?.('-webkit-text-security','disc')
+  const Field = fallback ? 'input' : 'textarea'
+  return <label>{label}
+    <Field {...entry.props} {...(fallback ? {type:'password'} : {rows:1,wrap:'off','aria-multiline':false})}
+      aria-label={label} className={secret ? 'bot-entry bot-secret' : 'bot-entry'}
+      autoComplete={fallback ? 'new-password' : 'off'} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+      data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other"
+      required={!optional} disabled={busy} inputMode={numeric ? 'numeric' : undefined}
+      maxLength={maxLength ?? (secret ? 280 : 256)} placeholder={placeholder}
+      onKeyDown={e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing) e.preventDefault()}}/>
+  </label>
+}
+
+function SavedBot({account}) {
+  return <div className={'row saved-bot '+account.platform}>
+    <BrandIcon platform={account.platform} size={19}/><b>{brand(account.platform)} · {account.name}</b>
+  </div>
+}
+
+function EditAccount({account}) {
+  const {data,busy,clearError,close,submit} = usePortal()
+  const [changed,setChanged] = useState(false)
+  const label = useBotEntry(value => {
+    setChanged(value.trim() !== account.name)
+    clearError()
+  },account.name)
+  const replacement = useBotEntry(clearError)
+  const current = data.bots.find(bot => bot.accountId === account.accountId)
+  const stale = !current || current.accountRevision !== account.accountRevision
+  function save() {
+    if (busy || stale) return
+    const name = label.read()
+    if (!name) return
+    const token = data.demo ? '' : replacement.read()
+    if (token === null || (!token && name === account.name)) return
+    submit('/bot-accounts/'+account.accountId,'PATCH',{
+      name,accountRevision:account.accountRevision,...(token ? {token} : {})
+    },'Bot account updated')
+  }
+  return <Dialog title="Edit bot account">
+    <div className="bot-form" role="group" aria-label="Bot account details">
+      <SavedBot account={account}/>
+      <BotEntry entry={label} label="Account name" maxLength={64} placeholder="Name in Relay"/>
+      <small>This name identifies the bot inside Relay. It does not rename the account on {brand(account.platform)}.</small>
+      {!data.demo && <>
+        <BotEntry entry={replacement} label="Replacement bot token (optional)" optional secret placeholder="Leave blank to keep the saved token"/>
+        <small>Use a token for the same bot only. Replacing it updates the connection for all of this bot’s destinations.</small>
+      </>}
+      {stale && <p className="error" role="alert">The account changed. Close this dialog and review the latest details.</p>}
+      <footer className="form-footer">
+        <button type="button" className="button" disabled={busy} onClick={close}>Cancel</button>
+        <button type="button" className="button primary" disabled={busy || stale || !label.ready || (!changed && !replacement.ready)} onClick={save}>
+          {busy ? 'Saving…' : 'Save account'}
+        </button>
+      </footer>
+    </div>
+  </Dialog>
+}
+
+function BotForm({platform,account,editing}) {
+  const {data,submit,change,busy,close,clearError} = usePortal()
+  const discord = platform === 'discord'
+  const finder = useRef(null)
+  const confirm = useRef(null)
+  const [dedicated,setDedicated] = useState(false)
+  const [result,setResult] = useState(null)
+  const [target,setTarget] = useState(editing?.target ?? '')
+  const [checked,setChecked] = useState(null)
+  const [looking,setLooking] = useState(false)
+
+  const current = editing && data.bots.find(bot => bot.id === editing.id)
+  const stale = editing && (!current || current.accountId !== editing.accountId ||
+    current.revision !== editing.revision || current.accountRevision !== editing.accountRevision)
+  const initialTopic = String(editing?.threadId ?? '')
+  const [topicText,setTopicText] = useState(initialTopic)
+  function resetCheck() {
+    setChecked(null)
+    clearError()
+  }
+  const destination = useBotEntry(value => {
+    setTarget(value)
+    resetCheck()
+  },editing?.target ?? '')
+  const topic = useBotEntry(value => {
+    setTopicText(value)
+    resetCheck()
+  },initialTopic)
+  const token = useBotEntry(() => {
+    if (result?.chats.some(c => c.id === target)) destination.set('')
+    setDedicated(false)
+    setResult(null)
+    setChecked(null)
+    clearError()
+  })
+  function selectChat(id) {
+    destination.set(id)
+    topic.set('')
+    finder.current.open = false
+    requestAnimationFrame(() => confirm.current?.focus())
+  }
+  function connection() {
+    if (account) return {accountId:account.accountId}
+    const entered = data.demo ? 'simulated' : token.read()
+    return entered ? {token:entered} : null
+  }
+  async function discover() {
+    if (busy || stale || !dedicated) return
+    const source = connection()
+    if (!source) return
+    setResult(null)
+    setLooking(true)
+    setChecked(null)
+    const matches = await change('/bots/telegram/chats','POST',{...source,dedicated})
+    setResult(matches)
+    setLooking(false)
+  }
+  const invalidTopic = !discord && topicText.trim() && (!/^[1-9]\d{0,9}$/.test(topicText.trim()) || Number(topicText) > 2147483647)
+  async function connect() {
+    if (busy || stale || invalidTopic) return
+    const source = connection()
+    if (!source) return
+    const address = destination.read()
+    if (!address) return
+    const thread = discord ? '' : topic.read()
+    if (thread === null) return
+    if (!checked) {
+      if (data.demo) {
+        setChecked({target:address,threadId:thread ? Number(thread) : null,group:address+(thread ? ' · Topic '+thread : '')})
+      } else {
+        setChecked(await change('/bots/check','POST',{
+          platform,...source,target:address,...(!discord && {threadId:thread})
+        }))
+      }
+      return
+    }
+    // Use the verified chat and topic, including IDs extracted from a link.
+    const threadId = checked.threadId ?? null
+    if (editing) {
+      return submit('/bots/'+editing.id,'PATCH',{
+        target:checked.target,threadId,revision:editing.revision,accountRevision:editing.accountRevision
+      },'Destination updated')
+    }
+    return submit('/bots','POST',{
+      platform,...source,target:checked.target,...(!discord && {threadId})
+    },data.demo ? 'Demo destination connected' : account ? 'Destination added' : 'Bot connected')
+  }
+  const unchanged = editing && target.trim() === editing.target && topicText.trim() === initialTopic
+  const ready = !stale && !unchanged && !invalidTopic && destination.ready && (data.demo || account || token.ready)
+  const action = editing ? 'Save destination' : account ? addLabel(platform) : data.demo ? 'Connect demo bot' : 'Connect bot'
+  return <div className="bot-form" role="group" aria-label={brand(platform)+' connection'}>
+    {account && <SavedBot account={account}/>}
+    {editing ? <p>Current destination <b>{editing.group}</b></p>
+      : data.demo ? <p>Choose a sample destination. This demo never connects to a provider.</p>
+      : account ? <p>{discord ? 'Give this bot permission to view and send messages in the channel, then paste the channel ID or link.'
+        : 'Add this bot with permission to post. Use a negative chat ID, public @username or topic link.'}</p> : <>
+      <BotInstructions discord={discord}/>
+      <BotEntry entry={token} label="Bot token" secret placeholder={discord ? 'Bot token without the Bot prefix' : 'API token from BotFather'}/>
+    </>}
+    <BotEntry entry={destination} label={data.demo ? 'Sample destination' : discord ? 'Channel ID or link' : 'Group or channel'}
+      placeholder={data.demo ? 'Daily picks' : discord ? 'Channel ID or discord.com channel link' : 'Chat ID, @username or t.me topic link'}/>
+    {!discord && <div className="topic-entry">
+      <BotEntry entry={topic} label="Topic ID (optional)" optional numeric placeholder="Leave blank for the main chat"/>
+      {topic.ready && <button type="button" className="small-link" disabled={busy} onClick={()=>topic.set('')}>Clear topic</button>}
+      {invalidTopic ? <small role="alert" className="error">Use a topic ID from 1 to 2147483647.</small> :
+        <small>For a forum topic, enter its ID here or paste a topic link above. Clear this field if the ID differs from the link. For the main chat, use a chat ID or @username with this field blank.</small>}
+    </div>}
+    {!data.demo && !discord && <details ref={finder} className="chat-finder">
+      <summary>Find chat ID</summary>
+      <p>In the group, send <code>/relay@YourBot</code> using your bot’s username. For a channel, check after a new channel post.</p>
+      <p>Relay reads pending updates once. This can interrupt another app polling the same bot. For a shared bot, enter the ID manually.</p>
+      <label className="row check"><input type="checkbox" checked={dedicated} disabled={busy} onChange={e=>{setDedicated(e.target.checked);setResult(null);clearError()}}/>No other app reads this bot’s updates.</label>
+      <button type="button" className="button" disabled={busy || stale || !dedicated || (!account && !token.ready)} onClick={discover}>{looking ? 'Looking…':'Look up chats'}</button>
+      <div aria-live="polite">
+        {result && (result.chats.length ? <>
+          <small>Newest activity first. Select an ID, then check its name.</small>
+          <div className="chat-list">{result.chats.map(chat =>
+            <button key={chat.id} type="button" aria-pressed={target===chat.id} disabled={busy} onClick={()=>selectChat(chat.id)}>
+              <span>{chat.type}</span><code>{chat.id}</code>{target===chat.id && <Check size={15}/>}
+            </button>)}</div>
+        </> : <small>No eligible chats found. Check that the bot was added and has a recent group command or channel post. You can also enter an ID manually.</small>)}
+        {result?.limited && <small>Only the first 100 pending updates were checked. Use a known ID if the chat is missing.</small>}
+      </div>
+    </details>}
+    {stale ? <p className="error" role="alert">This destination or its bot account changed. Close this dialog and review the latest settings.</p> :
+      <div className="bot-review" role="status">
+        {checked ? <>
+          <strong><Check size={16}/>{checked.group}</strong>
+          <small>{checked.target}{!discord && !checked.threadId && ' · Main chat'}</small>
+          {!data.demo && checked.threadId != null && <small>Check the topic ID carefully. Relay verified the forum, but Telegram confirms the topic only during delivery.</small>}
+          {editing ? <p className="access-warning">Saving redirects pending posts to this destination. Existing member permissions will apply here too. Review the new location before saving.</p> :
+            <small>Your new posts will include this destination by default. Existing posts stay unchanged. Members need access from Team.</small>}
+        </> : data.demo ? <small>Check the sample destination. No provider will be contacted.</small> :
+          <small>Relay checks access with {brand(platform)} without sending a message. {account ? 'Relay will use this bot’s saved connection.' : 'Your token is saved only after you confirm.'}</small>}
+      </div>}
+    <footer className="form-footer">
+      <button type="button" className="button" onClick={close} disabled={busy}>Cancel</button>
+      <button ref={confirm} type="button" onClick={connect} className="button primary" disabled={busy || !ready}>{busy ? 'Please wait…' : checked ? action : 'Check destination'}</button>
+    </footer>
+  </div>
+}
+
+function Bot({accountId}) {
+  const {busy, clearError, data} = usePortal()
+  const [platform,setPlatform] = useState('discord')
+  if (accountId) {
+    const account = data.bots.find(bot=>bot.accountId===accountId)
+    if (!account) return <Dialog title="Connection unavailable"><p>This account is no longer connected. Close the dialog and review your destinations.</p></Dialog>
+    return <Dialog title={addLabel(account.platform)}>
+      <BotForm key={accountId+'-'+account.accountRevision} platform={account.platform} account={account}/>
+    </Dialog>
+  }
+  return <Dialog title="Connect a bot">
+    <div className="choice">{['discord','telegram'].map(p => <button key={p} disabled={busy} type="button" className={p} aria-pressed={platform===p} onClick={() => {clearError(); setPlatform(p)}}><BrandIcon platform={p}/>{brand(p)}</button>)}</div>
+    <BotForm key={platform} platform={platform}/>
+  </Dialog>
+}
+
+function KeyDialog() {
+  const { change, data, busy, close } = usePortal()
+  const [key,setKey] = useState(null)
+  const [status,setStatus] = useState('')
+  async function create() {
+    const result = await change('/key','POST')
+    if (result) setKey(result.key)
+  }
+  async function copy() {
+    try {await navigator.clipboard.writeText(key);setStatus('Copied')}
+    catch {setStatus('Select and copy the key below.')}
+  }
+  return <Dialog title="Personal extension key">
+    {key ? <>
+      <p>Copy this key now. You’ll only see it once. Paste it into Relay’s extension options with <b>{location.origin}</b>.</p>
+      <input readOnly value={key} aria-label="Extension key" onFocus={e=>e.target.select()}/>
+      <div className="row between"><button className="button" onClick={copy}>{status === 'Copied' ? <Check size={16}/> : <Copy size={16}/>}{status || 'Copy key'}</button><button className="button primary" onClick={close}>Done</button></div>
+    </> : <>
+      <p>{data.hasKey ? 'Your current key will stop working as soon as the new one is created. ' : ''}This key lets Chrome add posts and undo recent additions. New posts use your current destinations or stay on hold if you have none.</p>
+      <button className="button primary" disabled={busy} onClick={create}>{data.hasKey ? 'Replace key' : 'Generate key'}</button>
+    </>}
+  </Dialog>
+}
+
+export function Credentials({ login=false }) {
+  return <>
+    <label>Username<input name="username" autoComplete="username" required maxLength="32" placeholder={login ? 'Your username':'e.g. harper'}/></label>
+    <label>Password<input name="password" type="password" required minLength="10" autoComplete={login?'current-password':'new-password'} placeholder={login ? 'Your password':'At least 10 characters'}/></label>
+  </>
+}
+
+export function Modals() {
+  const { modal, submit, data } = usePortal()
+  if (!modal) return null
+  switch (modal.type) {
+    case 'key': return <KeyDialog/>
+    case 'add': return <Add/>
+    case 'bot': return data.user.admin && <Bot accountId={modal.accountId}/>
+    case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>
+    case 'editDestination': return data.user.admin && <Dialog title="Edit destination">
+      <BotForm platform={modal.destination.platform} account={modal.destination} editing={modal.destination}/>
+    </Dialog>
+    case 'schedule': return <Schedule post={modal.post}/>
+    case 'sendNow': return <SendNowDialog post={modal.post} receipt={modal.receipt}/>
+    case 'preview': return <Dialog title="Post preview"><Details post={modal.post}/></Dialog>
+    case 'user': return data.user.admin && !modal.member?.admin && <MemberAccess member={modal.member}/>
+    case 'buffer': return data.user.admin && <Dialog title="Post buffer">
+      <form onSubmit={e => {e.preventDefault(); submit('/settings','PATCH',{buffer:Number(e.target.buffer.value)},'Post buffer updated')}}>
+        <label>Minutes between posts<input type="number" required name="buffer" min="1" max="10080" defaultValue={data.buffer}/></label>
+        <p>Automatic times will update. Posts with a custom time will keep their schedule.</p>
+        <Footer label="Save buffer"/>
+      </form>
+    </Dialog>
+    case 'help': return <Dialog title="On hold"><p>Drag a post here to remove its schedule. Turning off its last destination also puts it on hold.</p><p>It stays here until you choose Schedule or drag it back to Scheduled. Changing its destinations alone won’t release it.</p></Dialog>
+    case 'demo': return <Dialog title="Local demo"><p>This workspace includes sample posts. Deliveries are simulated and everything resets when you restart the server.</p><p>Start the server with <code>npm start</code> for a persistent portal with real bot connections.</p></Dialog>
+    case 'confirm': return <Dialog title={modal.title}><form onSubmit={e=>{e.preventDefault();submit(modal.path,'DELETE',{},'Changes saved')}}><p>{modal.message}</p><Footer label={modal.label} danger/></form></Dialog>
+  }
+}

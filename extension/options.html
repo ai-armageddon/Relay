@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Relay for X · Connection</title>
+    <link rel="stylesheet" href="options.css">
+    <script type="module" src="options.js"></script>
+  </head>
+  <body>
+    <main>
+      <div class="brand">
+        <img src="relay.png" width="34" height="34" alt="">
+        Relay
+      </div>
+      <form>
+        <h1>Connect to your portal</h1>
+        <p>Choose where to send posts you save from X.</p>
+        <label for="portal">Portal URL</label>
+        <input type="url" id="portal" placeholder="https://relay.example.com" required disabled spellcheck="false">
+        <label for="key">Extension key</label>
+        <input type="password" id="key" autocomplete="off" disabled spellcheck="false" aria-describedby="hint">
+        <p id="hint">Create a personal key in your Relay portal settings.</p>
+        <div class="actions">
+          <button type="submit" disabled>Test &amp; save</button>
+          <button type="button" id="disconnect" hidden>Disconnect</button>
+        </div>
+        <p id="status" role="status"></p>
+      </form>
+      <p class="tip">On X, select the orange paper plane at the right end of the post’s action row, after Share. You’ll have five seconds to undo.</p>
+    </main>
+  </body>
+</html>

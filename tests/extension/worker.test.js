@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+
+let handleMessage;
+let config;
+let permitted;
+const sender = { id: 'relay', url: 'https://x.com/home' };
+globalThis.chrome = {
+  storage: {
+    local: {
+      setAccessLevel: ({ accessLevel }) => assert.equal(accessLevel, 'TRUSTED_CONTEXTS'),
+      get: async () => config,
+    },
+  },
+  runtime: {
+    id: sender.id,
+    onMessage: { addListener: fn => { handleMessage = fn; } },
+  },
+  permissions: { contains: async () => permitted },
+};
+const { portalOrigin, hostAccess } = await import('../../extension/portal.js');
+await import('../../extension/worker.js');
+
+const send = message => new Promise(resolve => {
+  assert.equal(handleMessage(message, sender, resolve), true);
+});
+
+test('extension injects on X only and ignores messages from unrelated senders', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../../extension/manifest.json', import.meta.url)));
+  assert.deepEqual(manifest.content_scripts.flatMap(s => s.matches), [
+    'https://x.com/*', 'https://www.x.com/*', 'https://mobile.x.com/*',
+  ]);
+  assert.equal(handleMessage({}, { ...sender, id: 'another-extension' }, assert.fail), undefined);
+  assert.equal(handleMessage({}, { ...sender, url: 'https://x.com.example.org/' }, assert.fail), undefined);
+});
+
+test('portal requests use an HTTPS origin or local development server', () => {
+  assert.equal(portalOrigin('http://localhost:3912/'), 'http://localhost:3912');
+  assert.equal(portalOrigin('http://127.0.0.1:4100'), 'http://127.0.0.1:4100');
+  assert.equal(portalOrigin('https://relay.example.com/'), 'https://relay.example.com');
+  assert.deepEqual(hostAccess('https://relay.example.com:4213'), { origins: ['https://relay.example.com/*'] });
+  for (const bad of ['http://localhost.example.com', 'https://name@example.com', 'https://example.com/path', 'file:///']) {
+    assert.throws(() => portalOrigin(bad));
+  }
+});
+
+test('no requests are made without both an extension key and host permission', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', assert.fail);
+  config = {};
+  assert.equal((await send({ type: 'relay.capture' })).setup, true);
+  config = { portal: 'http://localhost:3912', key: 'test-key' };
+  permitted = false;
+  assert.equal((await send({ type: 'relay.capture' })).setup, true);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('capture and undo use the portal API and return only the values needed on X', async t => {
+  config = { portal: 'https://relay.example.com', key: 'test-key' };
+  permitted = true;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer test-key');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    requests.push([url, JSON.parse(options.body)]);
+    if (requests.length === 1) return Response.json({ post: { id: 'test-1', state: 'queued' }, undoToken: 'undo' });
+    return new Response(null, { status: 204 });
+  });
+  const post = { url: 'https://x.com/person/status/1', text: 'Example' };
+  const receipt = await send({ type: 'relay.capture', post });
+  assert.deepEqual(receipt, { id: 'test-1', held: false, undoToken: 'undo' });
+  assert.deepEqual(await send({ type: 'relay.undo', ...receipt }), {});
+  assert.deepEqual(requests, [
+    ['https://relay.example.com/api/posts', post],
+    ['https://relay.example.com/api/posts/test-1/undo', { undoToken: 'undo' }],
+  ]);
+});

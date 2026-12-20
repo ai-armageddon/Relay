@@ -1,0 +1,235 @@
+import React, { useEffect, useState } from 'react'
+import { ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, History, Inbox, Pause, Play, Plus, Timer, Trash2, Eye, Check, RotateCw, Search, Pin, Send } from 'lucide-react'
+import { Author, BrandIcon, Dialog, Menu, Picture, Targets, TimeButton, flip, selected, usePortal, isSample, when, interval, brand, destinationLabel } from './shared'
+
+function deliveryBlock(data) {
+  if (data.deliveryEnabled !== true) return 'Delivery is disabled on the server.'
+  if (data.paused) return 'The pipeline is paused.'
+  return ''
+}
+
+function SendNowButton({post}) {
+  const {data,show,busy} = usePortal()
+  const targets = selected(post)
+  if (post.state !== 'queued' || post.canManage !== true || (data.manualOnly && !data.user.admin) || !targets.length ||
+    targets.some(id => !data.bots.some(bot => bot.id === id))) return null
+  const blocked = deliveryBlock(data)
+  function confirm() {
+    if (blocked || busy) return
+    // Keep the exact choice made on this card even as the board refreshes.
+    const revisions = Object.fromEntries(post.deliveries.map(d=>[d.botId,d.revision ?? 0]))
+    show('sendNow',{post, receipt:{targets, scheduledAt:post.scheduledAt,revisions}})
+  }
+  return <button type="button" className="send-now" disabled={busy || !!blocked}
+    aria-haspopup="dialog" aria-describedby={blocked ? 'delivery-block' : undefined}
+    title={blocked || 'Review this post before sending'} onClick={confirm}>
+    <Send size={14} aria-hidden="true"/>Send now
+  </button>
+}
+
+export function SendNowDialog({post,receipt}) {
+  const {data,submit,close,busy} = usePortal()
+  const [now,setNow] = useState(Date.now)
+  const [undoUntil] = useState(() => Math.min(Date.now(), post.createdAt || 0) + 10000)
+  const remaining = Math.max(0,undoUntil-now)
+  useEffect(() => {
+    if (!remaining) return
+    const timer = setTimeout(()=>setNow(Date.now()),Math.min(1000,remaining))
+    return () => clearTimeout(timer)
+  },[remaining])
+
+  const active = selected(post)
+  const destinations = data.bots.filter(bot=>receipt.targets.includes(bot.id))
+  const changed = post.state !== 'queued' || post.canManage !== true || !destinations.length ||
+    post.scheduledAt !== receipt.scheduledAt || active.length !== receipt.targets.length ||
+    destinations.length !== receipt.targets.length || !active.every(id=>receipt.targets.includes(id)) ||
+    post.deliveries.some(d=>(d.revision ?? 0)!==receipt.revisions[d.botId])
+  const blocked = deliveryBlock(data) || (data.manualOnly && !data.user.admin ? 'Only the owner can send a post in manual mode.' :
+    changed ? 'This post changed. Close the dialog and review it again.' : '')
+  function send() {
+    if (busy || blocked || remaining) return
+    submit('/posts/'+post.id+'/send-now','POST',receipt,data.demo ? 'Simulated delivery complete' : 'Post sent')
+  }
+  return <Dialog title="Send this post now?">
+    {blocked ? <p role="alert" className="error">{blocked}</p> : <>
+      <div className="send-summary">
+        <Author post={post}/>
+        <p>{post.text || post.url}</p>
+        <small>Scheduled for {when(receipt.scheduledAt)}</small>
+      </div>
+      <div>
+        <b>Send only to</b>
+        <ul className="send-destinations">{destinations.map(bot =>
+          <li key={bot.id} className={bot.platform}><BrandIcon platform={bot.platform}/>{brand(bot.platform)} · {destinationLabel(bot,data.bots)}</li>
+        )}</ul>
+      </div>
+      <p>{data.demo ? 'This demo simulates delivery. No messages will be sent.' : 'This sends the post immediately. It won’t be sent again at the scheduled time.'}</p>
+      {remaining > 0 && <small role="status">Waiting for the undo window to close ({Math.ceil(remaining / 1000)}s).</small>}
+    </>}
+    <footer className="form-footer">
+      <button type="button" className="button" onClick={close} disabled={busy}>Cancel</button>
+      <button type="button" className="button primary" onClick={send} disabled={busy || !!blocked || remaining > 0}>
+        <Send size={15} aria-hidden="true"/>{busy ? 'Sending…' : 'Send now'}
+      </button>
+    </footer>
+  </Dialog>
+}
+
+function PostCard({ post, drag, setDrag }) {
+  const { show, edit, data } = usePortal()
+  const active = selected(post)
+  const held = post.state === 'held'
+  const failed = post.state === 'failed'
+  const sending = post.state === 'sending'
+  const sent = post.state === 'sent'
+  const managed = post.canManage === true
+  const movable = managed && !sending && !failed && !sent && data.bots.length > 0
+  const preview = () => show('preview', {post})
+  const schedule = () => show('schedule', {post})
+  const hold = () => edit(post, {mode:'hold'}, 'Post moved to On hold')
+  function toggle(id) {
+    const targets = flip(active,id)
+    edit(post, { targets }, !targets.length && !managed ? 'Destination removed.' :
+      !targets.length && !held ? 'No destinations selected. Moved to On hold.' : '')
+  }
+  function start(e) {
+    if (e.target.closest('a')) return e.preventDefault()
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain',post.id)
+    setDrag(post)
+  }
+
+  return <article className={['card',held && 'held',failed && 'failed',sent && 'sent',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
+    draggable={movable} onDragStart={start} onDragEnd={() => setDrag(null)}>
+    {movable && <span className="grip" title={held ? 'Drag to Scheduled' : 'Drag to On hold'}><GripVertical size={18}/></span>}
+    <div className="card-content">
+      <div className="card-head">
+        <Author post={post} onPreview={preview}/>
+        {!sent && !sending && <Menu label="Post options" trigger={<Ellipsis size={20}/>}>
+          <button onClick={preview}><Eye/>View preview</button>
+          {!isSample(post) && <a href={post.url} target="_blank" rel="noreferrer"><ArrowUpRight/>Open on X</a>}
+          {managed && data.bots.length>0 && <button onClick={schedule}><CalendarClock/>{held || failed ? 'Schedule post':'Change schedule'}</button>}
+          {managed && !held && <button onClick={hold}><Inbox/>Move to On hold</button>}
+          {managed && <button className="danger" onClick={() => show('confirm',{ post, title:'Remove post?', message:'This post will be removed from Relay. The original post on X will stay up.', path:'/posts/'+post.id, label:'Remove' })}><Trash2/>Remove</button>}
+        </Menu>}
+      </div>
+      <button className="post-body" title="View preview" onClick={preview}>
+        <span className="post-text">{post.text || post.url}</span>
+        {post.imageUrl && <Picture src={post.imageUrl} className="thumbnail" alt="Post attachment"/>}
+      </button>
+      {failed && <div className="error">{post.deliveries.map(d => d.error && <div key={d.botId}>{d.group} · {d.error}</div>)}</div>}
+      <div className="card-footer">
+        {sent ? <>
+          <span className="sent-mark"><Check size={16}/>{when(post.completedAt)}</span>
+          <div className="row badges">{post.deliveries.map(d => <span className={d.platform} title={d.group} key={d.botId}><BrandIcon platform={d.platform}/>{d.group}</span>)}</div>
+        </> : <>
+          {sending ? <span className="muted">Sending…</span>
+            : !managed ? <small title="Only your destination choices can be changed on this post.">{held ? 'On hold' : failed ? 'Owner review' : when(post.scheduledAt)} · Shared</small>
+            : held && !data.bots.length ? <small>On hold</small>
+            : held ? <button className="time schedule-held" onClick={schedule}><ArrowLeft size={15}/>Schedule</button>
+            : failed ? <button className="time" onClick={schedule}><RotateCw size={15}/>Retry</button>
+            : <div className="row"><TimeButton post={post}/>{post.manual && <Pin className="pin" aria-label="Custom time" size={14}/>}</div>}
+          <Targets active={active} deliveries={post.deliveries} compact={held} onToggle={sending || failed ? null : toggle}/>
+          {post.state === 'queued' && managed && <SendNowButton post={post}/>}
+        </>}
+      </div>
+    </div>
+  </article>
+}
+
+function DropArt() {
+  return <svg aria-hidden="true" width="122" height="66" viewBox="0 0 122 66" fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 40c13-20 40-7 31 6-8 11-25-2-11-13C36 24 46 38 66 24" stroke="#a7a6a2" strokeWidth="1.5" strokeDasharray="3 4"/>
+    <path d="m61 18 37-11-17 31-5-13-15-7Z" fill="#ff754e" stroke="#ec5129" strokeWidth="1.7"/>
+    <path d="M76 25 98 7 72 23l1.5 10Z" fill="#ffddd0" stroke="#ec5129" strokeWidth="1.4"/>
+    <path d="m73.5 33 5-2.5L76 25Z" fill="#d8421f"/>
+    <path d="m107 18 5 2m-10 4 4.5 4M60 9l-2-4m-5 9-5-1" stroke="#ffab90" strokeWidth="2"/>
+  </svg>
+}
+
+export function Board() {
+  const { data, show, change, edit } = usePortal()
+  const [drag,setDrag] = useState(null)
+  const [over,setOver] = useState('')
+  const scheduled = data.posts.filter(p => p.state === 'queued' || p.state === 'sending')
+  const held = data.posts.filter(p => p.state === 'held')
+  const failed = data.posts.filter(p => p.state === 'failed')
+  const blocked = deliveryBlock(data)
+  const status = !data.deliveryEnabled ? 'Offline' : data.paused ? 'Paused' : data.manualOnly ? 'Manual only' : 'Active'
+  const card = post => <PostCard key={post.id} {...{post,drag,setDrag}}/>
+  function zone(area) {
+    const allowed = drag && data.posts.some(p => p.id===drag.id && p.canManage && p.state===drag.state) &&
+      (drag.state === 'held') !== (area === 'hold')
+    return {
+      className: 'section '+area+(allowed ? ' available' : '')+(allowed && over === area ? ' over':''),
+      onDragOver(e) {
+        if (allowed) {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+          setOver(area)
+        }
+      },
+      onDragLeave(e) { if (!e.currentTarget.contains(e.relatedTarget)) setOver('') },
+      onDrop(e) {
+        e.preventDefault()
+        if (!allowed) return
+        if (area === 'hold') edit(drag, {mode:'hold'},'Post moved to On hold')
+        else if (selected(drag).length) edit(drag, {mode:'auto'}, 'Post scheduled')
+        else show('schedule', {post:drag})
+        setOver('')
+        setDrag(null)
+      },
+    }
+  }
+  return <>
+    <div className="title-row">
+      <div className="row title"><h1>Pipeline</h1><span className={'status'+(blocked || data.manualOnly ? ' paused':'')}><i/>{status}</span></div>
+      <div className="row actions">
+        {data.user.admin && data.deliveryEnabled && <button className="button" onClick={() => change('/settings','PATCH',{paused:!data.paused},data.paused ? 'Pipeline resumed':'Pipeline paused')}>
+          {data.paused ? <Play size={15}/> : <Pause size={15}/>}{data.paused ? 'Resume' : 'Pause'}<span className="wide"> pipeline</span>
+        </button>}
+        <button className="button primary" onClick={() => show('add')}><Plus size={18}/>Add post</button>
+      </div>
+    </div>
+    {blocked ? <div className="notice" id="delivery-block"><CircleAlert size={17}/>{blocked} Scheduled delivery and Send now are unavailable.</div>
+      : data.manualOnly && <div className="notice"><CircleAlert size={17}/>Automatic delivery is off. Only the owner can send a queued post now.</div>}
+    {!data.bots.length && <div className="notice"><CircleAlert size={17}/>{data.user.admin ? 'No bots connected. New posts will be saved on hold.' : 'No destinations assigned. Your posts stay on hold until you can schedule them.'} <a href="#settings">Settings</a></div>}
+    <div className="board">
+      <section {...zone('schedule')}>
+        {failed.length > 0 && <div className="stack issues"><h2><CircleAlert size={18}/>Needs attention <span className="count">{failed.length}</span></h2>{failed.map(card)}</div>}
+        <div className="section-head">
+          <h2><Clock3 size={19}/>Scheduled <span className="count">{scheduled.length}</span></h2>
+          {data.user.admin ? <button className="buffer" onClick={() => show('buffer')}><Timer size={15}/>{interval(data.buffer)} buffer<ChevronDown size={14}/></button>
+            : <small>{interval(data.buffer)} buffer</small>}
+        </div>
+        <div className="stack">
+          {scheduled.map(card)}
+          {!scheduled.length && <div className="empty"><CalendarClock/><h3>No posts scheduled</h3><p>Add a post from X or drag a held post here.</p><button className="button" onClick={() => show('add')}><Plus size={16}/>Add post</button></div>}
+        </div>
+      </section>
+      <section {...zone('hold')}>
+        <div className="section-head">
+          <h2><Inbox size={20}/>On hold <span className="count">{held.length}</span></h2>
+          <button className="icon help" title="How On hold works" onClick={() => show('help')}><CircleHelp size={17}/></button>
+        </div>
+        <div className="stack">
+          {held.map(card)}
+          <div className="dropbox"><DropArt/><b>Drag posts here to hold</b><p>They’ll stay here until you schedule them.</p></div>
+        </div>
+      </section>
+    </div>
+  </>
+}
+
+export function HistoryPage() {
+  const {data} = usePortal()
+  const [query,setQuery] = useState('')
+  const posts = data.posts.filter(p => p.state === 'sent' && [p.handle,p.authorName,p.text,p.url].join(' ').toLowerCase().includes(query.toLowerCase()))
+  return <div className="narrow">
+    <div className="title-row"><h1>History</h1><label className="search"><Search size={17}/><input type="search" placeholder="Search sent posts" value={query} onChange={e => setQuery(e.target.value)}/></label></div>
+    <div className="stack">
+      {posts.map(post => <PostCard key={post.id} post={post}/>)}
+      {!posts.length && <div className="empty"><History/><h3>{query ? 'No matching posts' : 'No posts sent yet'}</h3><p>{query ? 'Try a different author or phrase.' : 'Delivered posts will appear here.'}</p></div>}
+    </div>
+  </div>
+}

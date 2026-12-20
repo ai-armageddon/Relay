@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "102",
+  "name": "Relay for X",
+  "description": "Save posts from X to your self-hosted Relay pipeline for Discord and Telegram.",
+  "version": "1.0.1",
+  "icons": { "128": "relay.png" },
+  "permissions": ["storage"],
+  "optional_host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"],
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/*", "https://www.x.com/*", "https://mobile.x.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"]
+    }
+  ]
+}

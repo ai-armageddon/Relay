@@ -1,0 +1,102 @@
+# Relay
+
+Relay is a Chrome extension and a self-hosted queue for sharing X posts to Discord and Telegram. One Node process serves the portal and delivers scheduled messages. Chrome can be closed after a post is saved.
+
+See the [setup guide](docs/setup.md) for Docker Compose, portable releases, bot accounts and Telegram topics. The [access guide](docs/access.md) covers member permissions and upgrading an existing workspace.
+
+## Try it locally
+
+### Demo accounts and privacy
+
+Relay signs you in as **Alex**, the shared sample administrator. The account menu offers **Settings** and **Log out**. There is no profile editor for renaming Alex. **Local demo** opens an explanation, and **Close** simply dismisses it.
+
+To try another login, open **Settings → Team → Add login** as Alex. Use a fictional username and a throwaway password. Log out and sign in as that member to test the shared queue. Use only sample posts and simulated bot credentials. Anyone using the shared demo can see the queue.
+
+The demo keeps SQLite data in memory. Closing a tab leaves the server running. Restarting the demo server resets the queue, added logins, settings and extension keys. Use a fresh non-demo installation to choose a persistent administrator during initial setup.
+
+### Start the demo
+
+Use Node.js 22.13 or later and npm. From the project directory run
+
+```sh
+npm ci
+npm run demo
+```
+
+Open [localhost:3912](http://localhost:3912). The local demo signs you in with a shared sample account. It has a populated queue, two simulated bots and an in-memory database. No Discord or Telegram requests are made in this mode. Restarting the demo clears its posts, logins and extension keys. Use test data only.
+
+Try dragging a scheduled post to **On hold**, clicking its **Schedule** button, choosing **Custom time** and selecting just one destination. You can also change the global post buffer from the board. To watch simulated delivery, schedule an item for a minute or two in the future, then check **History**.
+
+## Run a persistent portal
+
+The server uses `--demo` to select the in-memory demo. Both `npm run demo` and `npm run dev` pass that flag. For a persistent local workspace, `npm start` rebuilds the app and starts it without the flag. If you already have a build in `dist/`, `npm run serve` uses it without replacing files served by a running demo.
+
+Normal local mode enables delivery by default. To run alongside the demo on a free port with scheduled delivery disabled, use `PORT=3914 RELAY_DELIVERY_ENABLED=false npm run serve` and open [localhost:3914](http://localhost:3914). Connecting a bot still contacts the provider to verify it. Leave destinations disconnected for offline testing.
+
+On first start, normal local mode automatically creates a database, an encryption key and a private setup code under `data/` (or `DATA_DIR` if set). This happens even with delivery disabled. The `RELAY_INITIALIZE` flag only controls initialization in production.
+
+1. Use the one-time code in the private `data/setup-code` file to complete the first-run screen. The terminal reports the file's location. Relay removes the file after administrator setup. Keep the code private.
+2. In **Settings → Team**, create separate logins for other users. Use 3–32 letters, digits, underscores, hyphens or dots for usernames. Passwords must be 10–256 characters. The owner controls bots, memberships, pause and buffer. Assign destinations with **Edit access**. Members start with none and see only their permitted routes.
+3. In **Settings → Destinations**, choose **Connect bot**. Connect additional accounts or add channels, chats and topics under a saved account. New posts default to your permitted destinations. A post without destinations starts on hold.
+4. Each person pairs their own extension using the steps below. Removing a member invalidates their sessions and key. Their saved posts remain in the workspace.
+
+### Connect Chrome
+
+1. In Relay **Settings → Chrome extension**, download the ZIP and extract it. You can also use this repository’s [extension](extension) directory directly.
+2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked** and select the folder containing `manifest.json`.
+3. In the portal, click **Create key → Generate key**. Copy the key while it is visible. It can add and undo posts, and cannot read the pipeline or manage settings. Replacing it revokes the old key.
+4. In Chrome, open **Relay for X → Details → Extension options**. Enter the portal URL shown in Settings and paste the key. Choose **Test & save** and allow access to that portal when prompted. The extension accepts local HTTP on localhost or 127.0.0.1, and HTTPS elsewhere. Use the origin without a subpath.
+5. Reload X tabs. Hover over or focus the orange paper plane immediately after Share at the right end of each post’s action row for **Add to pipeline**. Click once to capture the post. **Undo** appears for five seconds. Relay delays delivery for at least ten seconds after receipt to allow for the return request.
+
+Only X pages get the send icon. The extension reads the post you select, including its visible text, author, link, avatar and first available image or video poster. Expand long posts before capturing. Preview images are loaded directly from X’s image host and may later become unavailable. Click the preview to expand it or use the arrow to open the original on X. The built-in demo samples open local previews. Manual **Add post** accepts a link and optional text and does not fetch the post from X.
+
+### Connect bot accounts
+
+- **Discord** — Invite the bot to the server and grant it permission to see and send messages to the chosen channel. Supply its raw bot token and the numeric **channel ID**. A server ID alone does not identify a channel. For threads, grant permission to send messages in threads. See the [Discord Developer Portal](https://discord.com/developers/applications) and [message API](https://docs.discord.com/developers/resources/message#create-message).
+- **Telegram** — Create the bot with [BotFather](https://t.me/BotFather), add it to the destination and grant posting permission. Supply its bot token and a negative numeric group or channel ID, or a public `@username`. Relay saves the resolved chat ID. See the [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).
+
+The portal checks bot identity and destination visibility before saving. It sends no test message. Actual delivery requires posting permissions. Use the pencil beside an account or destination to edit it. Review pending routing changes before saving. Bot credentials belong in the portal only.
+
+## Schedule and delivery
+
+See [routing and immediate delivery](docs/routing.md) for Telegram topic links, account edits, **Send now** and owner-only manual mode.
+
+- New workspaces start with a 5-minute buffer. Existing workspaces keep their saved value. You can set the buffer to 1–10,080 minutes. The first automatic post can go out at the next available minute after the undo period. Changing the buffer recalculates automatic slots. Click the date on a card to set an exact local date and time. Fixed times take priority over the buffer, so two explicitly chosen times can be close together. Every browser displays dates in its own timezone.
+- Colored destination buttons are enabled. Select just one for single-destination delivery. Switching off the last one moves the post to **On hold**. Drag a post there to keep the existing destination choices while clearing its time. On mobile or with a keyboard, use **Post options → Move to On hold**. Held posts stay there until scheduled, even when you change their destinations.
+- Pause stops new sends. A send already in progress can finish. Overdue fixed posts are eligible when the service resumes. Keep the server running for timely delivery.
+- The bots send the author, a text excerpt and the original X link in one message. Discord and Telegram handle link embeds. Relay does not download or re-upload media.
+- **Needs attention** shows failed deliveries. Check the group first if the provider did not confirm a send, then choose **Retry**. Confirmed targets are skipped on retry. Fully delivered posts appear in **History**. Undo and removal cannot recall messages that reached a provider.
+
+## Self-host
+
+Use a dedicated HTTPS origin such as `https://relay.example.com`. Point a reverse proxy at the local Node port and preserve Host, Origin, cookies and Authorization. Set up the first administrator before distributing the URL. Run one instance per database with a process supervisor. The following generic build assumes dependencies are already available.
+
+```sh
+npm run build
+export NODE_ENV=production
+export PUBLIC_URL=https://relay.example.com
+export DATA_DIR=/var/lib/relay
+export RELAY_DELIVERY_ENABLED=false
+npm run serve
+```
+
+The server listens on `127.0.0.1:3912` by default. Set `HOST` and `PORT` as needed. Production requires an absolute, private `DATA_DIR` and HTTPS `PUBLIC_URL`. For an authorized first installation only, temporarily set `RELAY_INITIALIZE=true` before starting. This creates a new database, encryption key and private setup file. Finish onboarding, unset the flag and restart. Normal startup requires existing state. Keep delivery off until destinations and pending posts are approved, then explicitly set `RELAY_DELIVERY_ENABLED=true` and restart. At runtime only Node, `package.json`, `server/` and `dist/` are needed.
+
+Alternatively run Docker Compose from this directory with the same HTTPS proxy in front of the local port.
+
+```sh
+PUBLIC_URL=https://relay.example.com docker compose up --build -d
+```
+
+Compose uses the same initialization and delivery flags. Recreate the container when changing them. It publishes on loopback and stores private state under `/app/data` in the `relay-data` volume. Use `RELAY_PORT` to change its published port. Preserve the volume between releases.
+
+Back up the whole data directory with the process stopped. It contains the SQLite database, any journal files and `bot.key`, which is required to decrypt saved bot tokens. Keep backups and the directory private. Restore the matching key and database together. Sessions expire after 14 days. The sample account is exclusive to the in-memory demo.
+
+## Verification
+
+```sh
+npm test
+npm run build
+```
+
+The tests use SQLite, a loopback server, mock provider responses and a mocked Chrome worker. The [X feed fixture](tests/extension/feed.html) covers quotes and dynamically mounted posts for isolated browser tests. The [sample artwork notes](docs/sample-art.md) describe the demo imagery.

@@ -1,0 +1,25 @@
+services:
+  relay:
+    build:
+      context: .
+      args:
+        RELAY_EXTENSION_ORIGIN: ${PUBLIC_URL:?Set the public HTTPS origin}
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?Set the public HTTPS origin}
+      RELAY_INITIALIZE: ${RELAY_INITIALIZE:-false}
+      RELAY_DELIVERY_ENABLED: ${RELAY_DELIVERY_ENABLED:-false}
+      RELAY_MANUAL_ONLY: ${RELAY_MANUAL_ONLY:-false}
+    stop_grace_period: 120s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3912/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    ports:
+      - "127.0.0.1:${RELAY_PORT:-3912}:3912"
+    volumes:
+      - relay-data:/app/data
+volumes:
+  relay-data:

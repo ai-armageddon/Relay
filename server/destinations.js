@@ -1,0 +1,227 @@
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { BotError, checkIdentity } from './bots.js'
+
+export function fail(status, message) {
+  throw Object.assign(new Error(message), {status})
+}
+
+function seal(token, key) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()])
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted])
+}
+
+function unseal(secret, key) {
+  try {
+    const cipher = createDecipheriv('aes-256-gcm', key, secret.subarray(0, 12))
+    cipher.setAuthTag(secret.subarray(12, 28))
+    return cipher.update(secret.subarray(28), undefined, 'utf8') + cipher.final('utf8')
+  } catch {
+    throw new Error('Cannot open bot configuration. Restore the matching bot.key.')
+  }
+}
+
+const label = (group, threadId) => threadId == null ? group : group + ' · Topic ' + threadId
+const stale = () => fail(409,'This connection changed. Refresh and review it again.')
+
+// A destination ID is a durable routing and permission key. Account credentials
+// live separately so adding a channel never copies its secret into the browser.
+export class Destinations {
+  constructor(queue, identity = checkIdentity) {
+    this.queue = queue
+    this.db = queue.db
+    this.identity = identity
+  }
+
+  migrate() {
+    const db = this.db
+    const has = (table,column) => db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name===column)
+    db.exec(`CREATE TABLE IF NOT EXISTS bot_accounts (
+      id TEXT PRIMARY KEY, platform TEXT NOT NULL, name TEXT NOT NULL, providerId TEXT,
+      secret BLOB NOT NULL, revision INTEGER NOT NULL DEFAULT 0
+    )`)
+    if (!has('bots','accountId')) {
+      db.exec(`DROP INDEX IF EXISTS bot_target;
+        ALTER TABLE bots ADD COLUMN accountId TEXT REFERENCES bot_accounts(id);
+        ALTER TABLE bots ADD COLUMN threadId INTEGER;
+        ALTER TABLE bots ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+        DROP VIEW IF EXISTS permitted_deliveries;`)
+      const add = db.prepare('INSERT INTO bot_accounts(id,platform,name,secret) VALUES(?,?,?,?)')
+      const link = db.prepare('UPDATE bots SET accountId=?,secret=NULL WHERE id=?')
+      // Group legacy destinations by their actual credential, never by a display name.
+      for (const row of db.prepare('SELECT * FROM bots WHERE secret IS NOT NULL ORDER BY rowid').all()) {
+        const token = unseal(row.secret,this.queue.key)
+        const match = this.findAccount(row.platform,token)
+        const id = match?.id ?? randomUUID()
+        if (!match) add.run(id,row.platform,row.name,row.secret)
+        link.run(id,row.id)
+      }
+    }
+    if (!has('deliveries','sentLabel')) {
+      db.exec(`ALTER TABLE deliveries ADD COLUMN sentLabel TEXT;
+        UPDATE deliveries SET sentLabel=(SELECT "group" FROM bots WHERE id=deliveries.botId) WHERE status='sent'`)
+    }
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS active_route ON bots(platform,target,COALESCE(threadId,0))
+      WHERE accountId IS NOT NULL`)
+    for (const {secret} of db.prepare('SELECT secret FROM bot_accounts').iterate()) unseal(secret,this.queue.key)
+  }
+
+  list() {
+    return this.db.prepare(`SELECT b.id,b.accountId,b.platform,b.target,a.name,b."group",b.threadId,
+      b.revision,a.revision AS accountRevision FROM bots b JOIN bot_accounts a ON a.id=b.accountId
+      ORDER BY b.rowid`).all()
+  }
+
+  account(id) {
+    const account = typeof id==='string' && this.db.prepare('SELECT * FROM bot_accounts WHERE id=?').get(id)
+    if (!account) fail(404,'Bot account not found.')
+    return account
+  }
+
+  findAccount(platform,token) {
+    return this.db.prepare('SELECT * FROM bot_accounts WHERE platform=?').all(platform)
+      .find(a => unseal(a.secret,this.queue.key) === token)
+  }
+
+  token(accountId) {
+    return unseal(this.account(accountId).secret,this.queue.key)
+  }
+
+  resolve(input) {
+    const {accountId,platform} = input
+    if (accountId === undefined) return input
+    const account = this.account(accountId)
+    if (account.platform !== platform || input.token !== undefined) fail(400,'Choose one bot account on the selected platform.')
+    return {...input,token:unseal(account.secret,this.queue.key),accountRevision:account.revision}
+  }
+
+  async verify(input) {
+    const {platform,token,target,threadId} = input
+    if (!['discord','telegram'].includes(platform) || typeof token!=='string' || !token.trim() ||
+        typeof target!=='string' || !target.trim() || target.length>256) fail(400,'Enter a bot and destination.')
+    try {
+      const route = {platform, token:token.trim(), target:target.trim(), threadId}
+      let info
+      if (this.queue.demo) {
+        const topic = threadId == null || threadId === '' ? null : Number(threadId)
+        if (topic != null && (platform !== 'telegram' || !Number.isInteger(topic) || topic<1 || topic>2147483647)) {
+          throw new BotError('Choose a positive Telegram topic ID.')
+        }
+        info = {name:'Demo bot',group:route.target,threadId:topic}
+      } else {
+        info = await this.queue.check(route)
+      }
+      return {...info,target:info.target || route.target,group:label(info.group,info.threadId)}
+    } catch (error) {
+      fail(400,error instanceof BotError ? error.message : 'Could not verify this destination.')
+    }
+  }
+
+  assertFree(platform,info,exceptId = null) {
+    const match = this.db.prepare(`SELECT id FROM bots WHERE accountId IS NOT NULL AND
+      platform=? AND target=? AND threadId IS ?`).get(platform,info.target,info.threadId ?? null)
+    if (match && match.id !== exceptId) fail(409,'This destination is already connected.')
+  }
+
+  async connect(body) {
+    const input = this.resolve(body)
+    const {platform,accountId} = input
+    const info = await this.verify(input)
+    const token = this.queue.demo ? 'simulated' : input.token.trim()
+    return this.queue.atomic(() => {
+      this.assertFree(platform,info)
+      const account = accountId ? this.account(accountId) : !this.queue.demo && this.findAccount(platform,token)
+      if (accountId && account.revision !== input.accountRevision) stale()
+      if (account && account.providerId && info.providerId && account.providerId!==info.providerId) stale()
+      const linked = account?.id || randomUUID()
+      if (!account) {
+        if (info.providerId && this.db.prepare('SELECT 1 FROM bot_accounts WHERE platform=? AND providerId=?').get(platform,info.providerId)) {
+          fail(409,'This account already exists. Edit its credential or add a destination from Settings.')
+        }
+        this.db.prepare('INSERT INTO bot_accounts(id,platform,name,providerId,secret) VALUES(?,?,?,?,?)')
+          .run(linked,platform,info.name,info.providerId ?? null,seal(token,this.queue.key))
+      } else {
+        this.db.prepare('UPDATE bot_accounts SET providerId=coalesce(providerId,?),revision=revision+1 WHERE id=?')
+          .run(info.providerId ?? null,linked)
+      }
+      const id = randomUUID()
+      this.db.prepare('INSERT INTO bots(id,accountId,platform,target,name,"group",threadId) VALUES(?,?,?,?,?,?,?)')
+        .run(id,linked,platform,info.target,info.name,info.group,info.threadId ?? null)
+      return id
+    })
+  }
+
+  assertIdle(accountId) {
+    if (this.db.prepare(`SELECT 1 FROM bots b JOIN deliveries d ON d.botId=b.id
+      JOIN posts p ON p.id=d.postId WHERE b.accountId=? AND p.state='sending'`).get(accountId)) {
+      fail(409,'Wait for delivery to finish.')
+    }
+  }
+
+  disconnect(id) {
+    const row = this.list().find(b=>b.id===id)
+    if (!row) fail(404,'Destination not found.')
+    this.assertIdle(row.accountId)
+    this.db.prepare('UPDATE bots SET accountId=NULL,revision=revision+1 WHERE id=?').run(id)
+    this.db.prepare('DELETE FROM member_destinations WHERE botId=?').run(id)
+    this.db.prepare('UPDATE bot_accounts SET revision=revision+1 WHERE id=?').run(row.accountId)
+    this.db.prepare('DELETE FROM bot_accounts WHERE id=? AND NOT EXISTS (SELECT 1 FROM bots WHERE accountId=?)')
+      .run(row.accountId,row.accountId)
+  }
+
+  async editAccount(id, {name,token,accountRevision}) {
+    const account = this.account(id)
+    if (accountRevision !== account.revision) stale()
+    if (typeof name!=='string' || !name.trim() || name.trim().length>64 || /[\x00-\x1f\x7f]/.test(name)) {
+      fail(400,'Choose a bot label of 1 to 64 characters.')
+    }
+    if (token !== undefined && typeof token!=='string') fail(400,'Enter a bot token or leave the field blank.')
+    const replacement = token?.trim()
+    let secret = account.secret
+    let providerId = account.providerId
+    if (replacement) {
+      if (this.queue.demo) fail(400,'The demo does not store bot tokens.')
+      const platform = account.platform
+      try {
+        // Old installs may not have recorded the provider ID. Resolve it with
+        // the old credential before considering a replacement.
+        providerId ??= (await this.identity({platform,token:this.token(id)})).providerId
+        const incoming = await this.identity({platform,token:replacement})
+        if (!providerId || incoming.providerId !== providerId) throw new BotError('Use a token for the same bot account.')
+        for (const route of this.list().filter(b=>b.accountId===id)) {
+          const info = await this.verify({...route,token:replacement})
+          if (info.target!==route.target || (info.threadId ?? null)!==route.threadId ||
+              (info.providerId && info.providerId!==providerId)) throw new BotError('Check that this bot can reach every destination.')
+        }
+      } catch (e) {
+        fail(400,e instanceof BotError ? e.message : 'Could not verify this bot and all its destinations. The saved token is unchanged.')
+      }
+      secret = seal(replacement,this.queue.key)
+    }
+    this.assertIdle(id)
+    const changed = this.db.prepare(`UPDATE bot_accounts SET name=?,secret=?,providerId=?,revision=revision+1
+      WHERE id=? AND revision=?`).run(name.trim(),secret,providerId,id,accountRevision)
+    if (!changed.changes) stale()
+  }
+
+  async editRoute(id, input) {
+    const before = this.list().find(b=>b.id===id)
+    if (!before) fail(404,'Destination not found.')
+    if (before.revision!==input.revision || before.accountRevision!==input.accountRevision) stale()
+    if (input.token!==undefined || input.accountId!==undefined && input.accountId!==before.accountId ||
+        input.platform!==undefined && input.platform!==before.platform) fail(400,'Edit this bot’s destination only.')
+    const info = await this.verify({platform:before.platform,token:this.token(before.accountId),
+      target:input.target,threadId:input.threadId === undefined ? before.threadId : input.threadId})
+    this.queue.atomic(() => {
+      if (this.account(before.accountId).revision!==input.accountRevision) stale()
+      this.assertIdle(before.accountId)
+      this.assertFree(before.platform,info,id)
+      const changed = this.db.prepare(`UPDATE bots SET target=?, "group"=?, threadId=?,revision=revision+1
+        WHERE id=? AND accountId=? AND revision=?`)
+        .run(info.target,info.group,info.threadId ?? null,id,before.accountId,before.revision)
+      if (!changed.changes) stale()
+      this.db.prepare('UPDATE bot_accounts SET revision=revision+1 WHERE id=?').run(before.accountId)
+    })
+  }
+}

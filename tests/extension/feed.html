@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Intercept https://x.com/home with this file. Keep real-looking image URLs offline. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+  <title>Relay · X feed fixture</title>
+  <style>
+    body { margin: auto; max-width: 600px; color: #0f1419; font: 15px/1.35 system-ui, sans-serif }
+    main { border-inline: 1px solid #eff3f4 }
+    nav, article { display: flex; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #eff3f4 }
+    a { color: inherit; text-decoration: none }
+    a:hover { text-decoration: underline }
+    [data-testid="Tweet-User-Avatar"] { width: 40px; flex: none; position: relative }
+    [data-testid^="UserAvatar-Container"] { height: 40px; border-radius: 50%; background: linear-gradient(45deg,#337f84,#9be7d4) }
+    #quote [data-testid^="UserAvatar-Container"] { background: linear-gradient(45deg,#ba4c3b,#f9cf9c) }
+    [data-testid="User-Name"] { display: flex; gap: 5px; color: #536471 }
+    [data-testid="User-Name"] a:first-child { color: #0f1419; font-weight: bold }
+    [data-testid="tweetText"] { white-space: pre-wrap; margin: 3px 0 10px }
+    [data-testid="tweetPhoto"] { height: 150px; background: linear-gradient(160deg,#2693c4,#ecdbc1 62%,#235373 63%); border-radius: 14px }
+    img[src^="https:"] { width: 100%; height: 100%; opacity: 0 }
+    [role="link"] { padding: 12px; border: 1px solid #cfd9de; border-radius: 14px }
+    .body { flex: 1; min-width: 0 }
+    .actions { display: flex; align-items: center; margin: 9px 0 -6px; color: #536471 }
+    .actions > .grow { flex: 1 1 auto; min-width: 0 }
+    .actions.detail { justify-content: space-between; margin-top: 12px; padding-top: 6px; border-top: 1px solid #eff3f4 }
+    .actions .end { display: flex; align-items: center; flex: none }
+    [data-action] {
+      display: flex; align-items: center; padding: 0; border: 0;
+      background: none; color: inherit; cursor: pointer; font: 13px system-ui;
+    }
+    [data-action] > span { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 50% }
+    [data-action] svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; fill: none }
+    [data-action]:is(:hover, :focus-visible) { color: #1d9bf0; text-decoration: none }
+    [data-action]:is(:hover, :focus-visible) > span { background: #1d9bf015 }
+    [data-action="like"][aria-pressed=true] { color: #f91880 }
+    [data-action="retweet"][aria-pressed=true] { color: #00ba7c }
+    @media (max-width: 480px) {
+      [data-action] > span { width: 26px; height: 28px }
+      [data-action] { font-size: 11px }
+    }
+    @media (max-width: 365px) {
+      [data-action] .count { display: none }
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <button id="append">Append post</button>
+    <button id="recycle">Reuse first post</button>
+  </nav>
+  <main>
+    <article data-testid="tweet" id="original">
+      <div data-testid="Tweet-User-Avatar">
+        <div data-testid="UserAvatar-Container-violet">
+          <a href="/violet"><img alt="" src="https://pbs.twimg.com/profile_images/101/violet_normal.jpg"></a>
+        </div>
+      </div>
+      <div class="body">
+        <div data-testid="User-Name">
+          <a href="/violet"><span>Violet Kim</span></a>
+          <a href="/violet"><span>@violet</span></a> ·
+          <a href="https://x.com/violet/status/1900000000000000001"><time datetime="2025-03-13T00:00:00Z">1h</time></a>
+        </div>
+        <div data-testid="tweetText" lang="en"><span>First light </span><img alt="🌅" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ctext y='15' font-size='15'%3E🌅%3C/text%3E%3C/svg%3E"><span>
+From the coast.</span></div>
+        <div data-testid="tweetPhoto">
+          <a href="/violet/status/1900000000000000001/photo/1"><img alt="Sunrise" src="https://pbs.twimg.com/media/coast?format=jpg&amp;name=small"></a>
+        </div>
+      </div>
+    </article>
+    <article data-testid="tweet" id="quote">
+      <div data-testid="Tweet-User-Avatar">
+        <div data-testid="UserAvatar-Container-eli">
+          <a href="/eli"><img alt="" src="https://pbs.twimg.com/profile_images/102/eli_normal.jpg"></a>
+        </div>
+      </div>
+      <div class="body">
+        <div data-testid="User-Name">
+          <a href="/eli"><span>Eli Lane</span></a>
+          <a href="/eli"><span>@eli</span></a> ·
+          <a href="/eli/status/1900000000000000002"><time datetime="2025-03-12T23:00:00Z">2h</time></a>
+        </div>
+        <div data-testid="tweetText" lang="en"><span>Saving this for the weekend.</span></div>
+        <div role="link" tabindex="0">
+          <div data-testid="User-Name">
+            <a href="/ali"><span>Ali Lee</span></a>
+            <a href="/ali"><span>@ali</span></a> ·
+            <a href="/ali/status/1900000000000000000"><time datetime="2025-03-12T22:00:00Z">3h</time></a>
+          </div>
+          <div data-testid="tweetText" lang="en"><span>This is the quoted text.</span></div>
+          <div role="group" aria-label="Quoted media">
+            <div data-testid="tweetPhoto"><img alt="" src="https://pbs.twimg.com/media/quoted.jpg"></div>
+          </div>
+        </div>
+      </div>
+    </article>
+  </main>
+  <script>
+    // Exercise both timeline rows and a localized detail view with a shared
+    // bookmark/Share container. The Share button has no data-testid.
+    const icons = {
+      reply: 'M21 11.4a9 8.4 0 0 1-9 8.4H7L3 22l1.3-6A8 8 0 0 1 3 11.4a9 8.4 0 0 1 18 0Z',
+      retweet: 'm2 8 4-4 4 4M6 4v12a2 2 0 0 0 2 2h5m9-2-4 4-4-4m4 4V8a2 2 0 0 0-2-2h-5',
+      like: 'M12 21 4 13C-2 6 7 0 12 6 17 0 26 6 20 13Z',
+      analytics: 'M4 20v-8M9.3 20V3M14.7 20V8M20 20v-5',
+      bookmark: 'M5 3h14v18l-7-4-7 4Z',
+      share: 'M12 16V3m-5 5 5-5 5 5M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5',
+    };
+    function actions(article, detail) {
+      const row = document.createElement('div');
+      row.className = detail ? 'actions detail' : 'actions';
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', detail ? 'Acciones de la publicación' : 'Post actions');
+      const names = detail ? ['Responder','Repostear','Me gusta','Visualizaciones','Guardar','Compartir']
+                           : ['Reply','Repost','Like','Views','Bookmark','Share post'];
+      const counts = ['4','8','52','1K'];
+      const end = document.createElement('div');
+      end.className = 'end';
+      Object.entries(icons).forEach(([name, path], index) => {
+        const slot = document.createElement('div');
+        if (!detail && index < 4) slot.className = 'grow';
+        const control = document.createElement(name === 'analytics' ? 'a' : 'button');
+        control.dataset.action = name;
+        control.setAttribute('aria-label', names[index]);
+        if (name === 'analytics') control.href = article.querySelector('time').parentElement.href + '/analytics';
+        else control.type = 'button';
+        if (name === 'share') control.setAttribute('aria-haspopup', 'menu');
+        else control.dataset.testid = name;
+        const icon = document.createElement('span');
+        icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
+        control.append(icon);
+        if (counts[index]) {
+          const count = document.createElement('small');
+          count.className = 'count';
+          count.textContent = counts[index];
+          control.append(count);
+        }
+        slot.append(control);
+        (detail && index >= 4 ? end : row).append(slot);
+      });
+      if (detail) row.append(end);
+      article.querySelector('.body').append(row);
+    }
+    document.querySelector('main').addEventListener('click', event => {
+      const control = event.target.closest('[data-action]');
+      if (!control) return;
+      event.preventDefault();
+      control.dataset.clicks = String(Number(control.dataset.clicks || 0) + 1);
+      const action = control.dataset.action;
+      if (['retweet','like','bookmark'].includes(action)) {
+        const active = control.getAttribute('aria-pressed') !== 'true';
+        control.setAttribute('aria-pressed', String(active));
+        control.dataset.testid = (active ? 'un' : '') + action;
+      }
+    });
+    const original = document.querySelector('#original');
+    actions(original, false);
+    actions(document.querySelector('#quote'), true);
+    const template = original.cloneNode(true);
+    let next = 1900000000000000003n;
+    function update(article) {
+      const id = String(next++);
+      article.querySelector('time').parentElement.href = 'https://x.com/violet/status/' + id;
+      const analytics = article.querySelector('[data-action="analytics"]');
+      if (analytics) analytics.href = 'https://x.com/violet/status/' + id + '/analytics';
+      article.querySelector('[data-testid="tweetText"]').textContent = 'Fresh post ' + id;
+      article.querySelector('[data-testid="tweetPhoto"]')?.remove();
+    }
+    document.querySelector('#append').onclick = () => {
+      const article = template.cloneNode(true);
+      article.removeAttribute('id');
+      update(article);
+      document.querySelector('main').append(article);
+    };
+    document.querySelector('#recycle').onclick = () => update(original);
+  </script>
+</body>
+</html>

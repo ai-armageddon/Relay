@@ -1,0 +1,45 @@
+# Bot accounts, destinations and immediate delivery
+
+## Choose a destination
+
+Open **Settings → Destinations** as the owner. **Connect bot** adds a Discord or Telegram bot with its first destination. Repeat for a different bot account. Within an existing account, use **Add channel** for another Discord channel or **Add chat** for another Telegram chat or forum topic. Relay uses the saved connection without showing the token. Each channel, chat and topic gets a separate destination ID and independent [member permissions](access.md).
+
+Each queued post has its own destination buttons. Selected buttons are colored. Choose only the destinations that should receive this post. A new capture starts with all of the submitting account’s permitted destinations. Adding a connection later leaves existing posts untouched. If both a forum's parent and its topic are selected, that requests two deliveries. Deselect the parent for topic-only posting.
+
+## Telegram forum topics
+
+For a new route on an existing bot, choose **Settings → Destinations → Add chat** under that account. For a new bot, use **Connect bot → Telegram**. Choose one method.
+
+| Method | Group or channel | Topic ID |
+| --- | --- | --- |
+| Parent chat | Negative chat ID or public @username | Blank |
+| Explicit topic | Negative chat ID or public @username | The topic's positive numeric ID |
+| Topic root | `https://t.me/example_group/42` | Blank, parsed as 42 |
+| Message inside a topic | `https://t.me/example_group/42/567` | Blank, parsed as 42 |
+| Private forum | `https://t.me/c/1456789102/42/567` | Blank, parsed as 42 |
+| Thread query | `https://t.me/example_group/567?thread=42` | Blank, parsed as 42 |
+
+Use a topic root or an unambiguous link to a message within the topic. A one-number link can also be an ordinary message link. Relay interprets that number as the topic ID. **Find chat ID** discovers parent chats only. Do not use an invite link or a reply ID as the topic ID.
+
+**Check destination** verifies that Telegram recognizes the parent as a forum supergroup. Verify the displayed numeric topic yourself before saving. A closed, deleted or unwritable topic may fail at delivery. The bot sends `message_thread_id` for a selected topic and omits the field for the parent. It never falls back to the parent on a topic error. See Telegram’s [link formats](https://core.telegram.org/api/links#message-links), [chat ID conversion](https://core.telegram.org/api/bots/ids#supergroup-channel-ids) and [sendMessage parameters](https://core.telegram.org/bots/api#sendmessage).
+
+## Edit without disconnecting
+
+- Use the pencil by an account to change the **Account name** shown inside Relay. A blank **Replacement bot token** preserves the existing credential. A replacement must identify the same provider bot and pass checks for every connected destination. Existing workspaces without a previously recorded provider identity need the old token to still work for that first identity check. A failed check leaves the old credential in place.
+- Use the pencil by an individual destination to edit its channel, chat or topic. Clear the old topic ID when switching to a different topic link. Check the destination and review the warning before saving. This preserves its grants, queue assignments and schedule. **Pending posts assigned to this destination will follow the new location.** Previously confirmed sends retain their original destination labels. For a new audience with separate permissions, add a destination instead.
+- A given platform, chat or channel and topic combination can be connected once. Distinct topics in the same group are separate. Removing a destination cancels its pending deliveries. Removing the last destination on a bot also removes its saved account credential.
+
+## Send one post now
+
+Choose **Send now** on the queued card. Review the post and every listed destination before confirming. The action waits for the ten-second undo period, requires access to the entire post and rejects a changed destination set, routing revision or scheduled time. It cannot be performed with an extension key, while paused or with delivery disabled. A successful immediate delivery does not change other posts' schedules. In normal mode the automatic worker remains independent and can still dispatch other due posts.
+
+For a controlled owner-only session with an overdue backlog, use **manual-only mode**. This requires a planned stop and restart of the intended instance. Do not launch a second worker on the same state. Keep a private backup and use the matching frontend and server.
+
+1. Start the reviewed version with `RELAY_MANUAL_ONLY=true`, `RELAY_INITIALIZE=false` and `RELAY_DELIVERY_ENABLED=false`. Confirm the right workspace, queued item, selected destinations and pause state. If an old workspace needs review of permissions or interrupted deliveries, manual-only startup stops. Resolve that separately before proceeding.
+2. Only when a send is authorized, restart the same instance with manual-only still true and delivery explicitly enabled. Verify **Manual only** and the automatic-delivery-off notice. Stop if the pipeline is paused, the post has changed, the destination list is wrong or the expected notice is absent.
+3. As owner, confirm **Send now** on just that card. Check History and the destination. If the provider did not confirm the result, check before retrying. A request already accepted by a provider cannot be recalled.
+4. Return to delivery disabled, keeping manual-only on if the remaining queue must stay stationary. Do not resume automatic operation until all overdue work is reviewed.
+
+## Local verification
+
+`npm run test:offline` uses synthetic data and mocked providers. For browser checks, follow [the isolated build instructions](access.md#isolated-verification) and run `tests/browser/management.js` and `tests/browser/access.js` separately with Playwright CLI. For the X placement check, load the unpacked extension in a disposable Chromium profile, create `output/playwright/placement/`, and run `tests/browser/placement.js` with the same CLI. The feed and native action handlers are fixtures. No provider connection or live X account is needed.
