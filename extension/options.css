@@ -30,3 +30,5 @@ button:disabled { opacity: .55; cursor: progress }
 #status { font-size: 14px; margin-top: 18px; overflow-wrap: anywhere }
 #status:empty { margin: 0 }
 #status[data-error="true"] { color: #b22216 }
+.fx-setting { display: flex; align-items: center; gap: 8px; }
+.fx-setting input { width: auto; margin: 0; }

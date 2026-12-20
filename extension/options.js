@@ -6,6 +6,7 @@ const keyInput = document.querySelector('#key');
 const save = document.querySelector('[type="submit"]');
 const disconnect = document.querySelector('#disconnect');
 const status = document.querySelector('#status');
+const fxInput = document.querySelector('#useFxTwitter');
 
 function report(text, error = false) {
   status.dataset.error = error;
@@ -19,7 +20,8 @@ function setBusy(value) {
 let savedPortal;
 async function load() {
   await storageReady;
-  const { portal, key, username } = await chrome.storage.local.get(['portal', 'key', 'username']);
+  const { portal, key, username, useFxTwitter } = await chrome.storage.local.get(['portal', 'key', 'username', 'useFxTwitter']);
+  fxInput.checked = useFxTwitter !== false;
   savedPortal = key && portal;
   portalInput.value = portal || localPortal;
   keyInput.value = '';
@@ -78,3 +80,4 @@ disconnect.addEventListener('click', async () => {
 });
 
 load().catch(error => report(error.message, true));
+fxInput.addEventListener('change', () => { const checked = fxInput.checked; chrome.storage.local.set({ useFxTwitter: checked }).catch(error => { fxInput.checked = !checked; report(error.message, true); }); });

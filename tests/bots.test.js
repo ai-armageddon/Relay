@@ -69,23 +69,21 @@ test('Telegram checks bot and chat, rejecting private chats', async () => {
   await assert.rejects(checkBot(telegram, api.fetch), /group or channel/)
 })
 
-test('Discord sends escaped text with no pings and a stable nonce for short retries', async () => {
+test('Discord sends only the original X link with no pings and a stable nonce for short retries', async () => {
   const api = fakeApi(Response.json({ id: '123' }), Response.json({ id: '123' }))
   assert.equal(await sendPost(discord, post, api.fetch), '123')
   await sendPost(discord, post, api.fetch)
   const { url, method, body } = api.calls[0]
   assert.equal(url, `https://discord.com/api/v10/channels/${discord.target}/messages`)
   assert.equal(method, 'POST')
-  assert.ok(body.content.startsWith('Ada (@ada)'))
-  assert.ok(body.content.includes('\\[label\\]'))
-  assert.ok(body.content.endsWith(post.url))
+  assert.equal(body.content, post.url)
   assert.deepEqual(body.allowed_mentions, { parse: [] })
   assert.equal(body.enforce_nonce, true)
   assert.equal(body.nonce.length, 25)
   assert.equal(body.nonce, api.calls[1].body.nonce)
 })
 
-test('Telegram passes a plain-text message with the X link selected for preview', async () => {
+test('Telegram sends only the original X link and selects it for preview', async () => {
   const api = fakeApi(Response.json({ ok: true, result: { message_id: 456 } }))
   assert.equal(await sendPost(telegram, post, api.fetch), '456')
   const { url, method, body } = api.calls[0]
@@ -93,23 +91,29 @@ test('Telegram passes a plain-text message with the X link selected for preview'
   assert.equal(method, 'POST')
   assert.equal(body.chat_id, telegram.target)
   assert.equal(body.parse_mode, undefined)
-  assert.ok(body.text.includes('Ada'))
-  assert.ok(body.text.includes('Hello'))
-  assert.ok(!body.text.includes('@everyone'))
-  assert.ok(body.text.endsWith(post.url))
+  assert.equal(body.text, post.url)
   assert.deepEqual(body.link_preview_options, { url: post.url })
 })
 
-test('long previews preserve the post link and avoid broken emoji', async () => {
+test('FXTwitter delivery sends only the link to Discord and Telegram', async () => {
+  const fxPost = { ...post, url: 'https://fxtwitter.com/ada/status/1234' }
+  const api = fakeApi(Response.json({ id: '123' }), Response.json({ ok: true, result: { message_id: 456 } }))
+  await sendPost(discord, fxPost, api.fetch)
+  await sendPost(telegram, fxPost, api.fetch)
+  assert.equal(api.calls[0].body.content, fxPost.url)
+  assert.deepEqual(api.calls[0].body.allowed_mentions, { parse: [] })
+  assert.equal(api.calls[1].body.text, fxPost.url)
+  assert.deepEqual(api.calls[1].body.link_preview_options, { url: fxPost.url })
+})
+
+test('long captured text is omitted entirely in both link modes', async () => {
   const api = fakeApi(Response.json({ id: '1' }), Response.json({ ok: true, result: { message_id: 2 } }))
   const longPost = { ...post, text: '🌋'.repeat(5000) }
   await sendPost(discord, longPost, api.fetch)
-  await sendPost(telegram, longPost, api.fetch)
-  for (const [text, max] of [[api.calls[0].body.content, 2000], [api.calls[1].body.text, 4096]]) {
-    assert.ok(text.length <= max)
-    assert.ok(text.endsWith('…\n\n' + post.url))
-    assert.ok(text.isWellFormed())
-  }
+  const fxPost = { ...longPost, url: 'https://fxtwitter.com/ada/status/1234' }
+  await sendPost(telegram, fxPost, api.fetch)
+  assert.equal(api.calls[0].body.content, longPost.url)
+  assert.equal(api.calls[1].body.text, fxPost.url)
 })
 
 test('HTTP, network and malformed responses never expose tokens or count as deliveries', async () => {

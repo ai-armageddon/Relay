@@ -244,31 +244,13 @@ export async function checkBot(input, fetchImpl = fetch) {
   return { ...me, group: chat.title, target: String(chat.id), ...(bot.threadId != null && {threadId:bot.threadId}) }
 }
 
-function formatPost(post, discord) {
-  const handle = post.handle ? `@${post.handle}` : ''
-  const author = post.authorName && handle ? `${post.authorName} (${handle})` : post.authorName || handle
-  const preview = [author, post.text].filter(Boolean).join('\n\n')
-  if (!preview) return post.url
-
-  // Escape Discord formatting. A zero-width space after @ keeps X handles from
-  // being interpreted as unrelated Telegram usernames.
-  const text = discord
-    ? preview.replace(/[\\`*_~|<>[\]]/g, '\\$&')
-    : preview.replaceAll('@', '@\u200B')
-  const limit = (discord ? 2000 : 4096) - post.url.length - 2
-  const excerpt = text.length > limit
-    ? text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
-    : text
-  return `${excerpt}\n\n${post.url}`
-}
-
 export async function sendPost(bot, post, fetchImpl = fetch) {
   validateBot(bot)
   if (bot.platform === 'discord') {
     // Discord can suppress duplicate creates after a short-lived network failure.
     const nonce = createHash('sha256').update(`${bot.target}/${post.id}`).digest('hex').slice(0, 25)
     const sent = await request(bot, `channels/${bot.target}/messages`, {
-      content: formatPost(post, true),
+      content: post.url,
       allowed_mentions: { parse: [] },
       nonce,
       enforce_nonce: true,
@@ -279,7 +261,7 @@ export async function sendPost(bot, post, fetchImpl = fetch) {
   const sent = await request(bot, 'sendMessage', {
     chat_id: bot.target,
     ...(topicId(bot.threadId) != null && {message_thread_id:Number(bot.threadId)}),
-    text: formatPost(post, false),
+    text: post.url,
     link_preview_options: { url: post.url },
   }, fetchImpl)
   if (!sent?.message_id) throw providerError('Telegram')

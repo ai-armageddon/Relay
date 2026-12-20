@@ -73,7 +73,22 @@ test('capture and undo use the portal API and return only the values needed on X
   assert.deepEqual(receipt, { id: 'test-1', held: false, undoToken: 'undo' });
   assert.deepEqual(await send({ type: 'relay.undo', ...receipt }), {});
   assert.deepEqual(requests, [
-    ['https://relay.example.com/api/posts', post],
+    ['https://relay.example.com/api/posts', { ...post, url: 'https://fxtwitter.com/person/status/1' }],
     ['https://relay.example.com/api/posts/test-1/undo', { undoToken: 'undo' }],
   ]);
+});
+test('FXTwitter preference defaults on and preserves the X link when disabled', async t => {
+  permitted = true;
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return Response.json({ post: { id: 'test', state: 'queued' }, undoToken: 'undo' });
+  });
+  const post = { url: 'https://x.com/person/status/42?foo=bar', text: 'Example' };
+  for (const [setting, expected] of [[undefined, 'https://fxtwitter.com/person/status/42?foo=bar'], [true, 'https://fxtwitter.com/person/status/42?foo=bar'], [false, post.url]]) {
+    config = { portal: 'https://relay.example.com', key: 'test-key', useFxTwitter: setting };
+    await send({ type: 'relay.capture', post });
+    assert.deepEqual(bodies.at(-1), { ...post, url: expected });
+  }
+  assert.equal(post.url, 'https://x.com/person/status/42?foo=bar');
 });
