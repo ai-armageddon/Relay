@@ -14,6 +14,7 @@ await build({
   build:{outDir:dist,emptyOutDir:false,sourcemap:false}
 })
 copyFileSync('web/public/relay.svg',join(dist,'relay.svg'))
+copyFileSync('web/public/relay-share-82b62e996df81fdc.webp',join(dist,'relay-share-82b62e996df81fdc.webp'))
 copyFileSync('web/public/third-party-notices.txt',join(dist,'third-party-notices.txt'))
 packageExtension(join(dist,'relay-extension.zip'))
 mkdirSync(join(stage,'server'))
