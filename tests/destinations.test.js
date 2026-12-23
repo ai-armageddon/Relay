@@ -81,7 +81,8 @@ async function fixture(t) {
     return created[0]
   }
   let seq=0
-  const post = async id=>(await state()).posts.find(p=>p.id===id)
+  const post = async id=>(await state()).posts.find(p=>p.id===id) ??
+    (await request('GET','history')).posts.find(p=>p.id===id)
   async function capture(targets,actor='owner') {
     const result = await request('POST','posts',{url:'https://x.com/example/status/'+(++seq),targets},actor)
     return post(result.post.id)

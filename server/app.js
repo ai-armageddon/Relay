@@ -100,12 +100,15 @@ export async function createApp(db, options) {
       const info = { user, demo, setup: !accounts.count(), needsCode: !accounts.count() && !!setupCode }
       if (!user) return info
       const scope = queue.scope(user.id)
+      if (new URLSearchParams(req.url.split('?')[1]).get('view') === 'history') {
+        return {...info,historyOnly:true,bots:[...scope.ids].map(id=>({id})),...queue.reader.board(scope,true)}
+      }
       const bots = queue.bots().filter(bot => scope.ids.has(bot.id))
       const {buffer,paused,daily,deliveryEnabled,manualOnly} = queue.config()
       return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
         ...(user.admin && {invites:accounts.listInvites(),activity:accounts.activity()}),
-        posts: queue.list(scope),
+        ...queue.reader.board(scope),
         bots: user.admin ? bots : bots.map(({id,platform,group}) => ({id,platform,group})) }
     }
     if (method === 'POST' && ['/api/setup','/api/login','/api/invites/redeem'].includes(path)) {
@@ -137,6 +140,10 @@ export async function createApp(db, options) {
       return {}
     }
     if (!user) fail(401, 'Sign in to continue.')
+    if (method === 'GET' && path === '/api/history') {
+      const query = new URLSearchParams(req.url.split('?')[1])
+      return queue.reader.history(queue.scope(user.id),{q:query.get('q') ?? '', before:query.get('before')})
+    }
     const immediate = path.match(/^\/api\/posts\/([a-f0-9-]+)\/send-now$/)
     if (method === 'POST' && immediate) {
       try {

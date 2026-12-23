@@ -33,7 +33,7 @@ async function fixture(t, { deliveryEnabled = true, manualOnly = false } = {}) {
   let seq = 0
   const add = (targets = [discord], hold = false, as = owner) =>
     queue.add({url:'https://x.com/example/status/' + ++seq,targets,hold},as).post.id
-  const posts = () => queue.list(queue.scope(owner))
+  const posts = () => [...queue.list(queue.scope(owner)),...queue.reader.history(queue.scope(owner)).posts]
   const post = id => posts().find(p => p.id === id)
   const receipt = id => ({
     targets: post(id).deliveries.filter(d => d.status === 'pending').map(d => d.botId),

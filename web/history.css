@@ -1,0 +1,28 @@
+.history-page .title-row { margin-bottom:16px }
+.history-search { position:relative; display:flex; align-items:center; width:min(310px,100%) }
+.history-search > svg { position:absolute; left:12px; color:var(--muted); pointer-events:none }
+.history-search input { padding:9px 38px 9px 37px }
+.history-search input::-webkit-search-cancel-button { display:none }
+.history-search .icon { position:absolute; right:5px }
+.history-status { min-height:26px; font-size:13px; color:var(--muted); margin-bottom:10px }
+.history-status button { flex-shrink:0 }
+.history-page .stack { gap:10px }
+.history-page .sent {
+  padding:15px 19px 12px;
+  content-visibility:auto;
+  contain-intrinsic-block-size:auto 132px;
+}
+.sent .post-body { padding:9px 0 10px; gap:16px }
+.sent .post-text { -webkit-line-clamp:2; font-size:14px }
+.history-image { width:76px; height:58px; margin-top:-36px; border-radius:8px }
+.sent:has(.history-image) .author { max-width:calc(100% - 92px) }
+.sent .card-footer { min-height:0; padding:0; border:none; gap:6px }
+.history-error, .history-more { margin-top:20px; text-align:center }
+.history-more .button { min-width:148px }
+@media(max-width:560px) {
+  .history-search { width:100% }
+  .history-page .title-row { margin-bottom:10px }
+  .history-page .sent { padding:13px }
+  .history-status { font-size:12px; flex-wrap:wrap; gap:6px }
+  .history-more .button { width:100% }
+}

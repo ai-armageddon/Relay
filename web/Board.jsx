@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { DailyTimeline } from './Daily'
-import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, History, Inbox, Pause, Play, Plus, Timer, Trash2, Eye, Check, RotateCw, Search, Pin, Send } from 'lucide-react'
+import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, Inbox, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, Dialog, Menu, Picture, Targets, TimeButton, flip, selected, usePortal, isSample, when, interval, brand, destinationLabel } from './shared'
 
 function deliveryBlock(data) {
@@ -82,9 +82,8 @@ function PostCard({ post, drag, setDrag }) {
   const held = post.state === 'held'
   const failed = post.state === 'failed'
   const sending = post.state === 'sending'
-  const sent = post.state === 'sent'
   const managed = post.canManage === true
-  const movable = managed && !sending && !failed && !sent && data.bots.length > 0
+  const movable = managed && !sending && !failed && data.bots.length > 0
   const preview = () => show('preview', {post})
   const schedule = () => show('schedule', {post})
   const hold = () => edit(post, {mode:'hold'}, 'Post moved to On hold')
@@ -100,13 +99,13 @@ function PostCard({ post, drag, setDrag }) {
     setDrag(post)
   }
 
-  return <article className={['card',held && 'held',failed && 'failed',sent && 'sent',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
+  return <article className={['card',held && 'held',failed && 'failed',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
     draggable={movable} onDragStart={start} onDragEnd={() => setDrag(null)}>
     {movable && <span className="grip" title={held ? 'Drag to Scheduled' : 'Drag to On hold'}><GripVertical size={18}/></span>}
     <div className="card-content">
       <div className="card-head">
         <Author post={post} onPreview={preview}/>
-        {!sent && !sending && <Menu label="Post options" trigger={<Ellipsis size={20}/>}>
+        {!sending && <Menu label="Post options" trigger={<Ellipsis size={20}/>}>
           <button onClick={preview}><Eye/>View preview</button>
           {!isSample(post) && <a href={post.url} target="_blank" rel="noreferrer"><ArrowUpRight/>Open on X</a>}
           {managed && data.bots.length>0 && <button onClick={schedule}><CalendarClock/>{held || failed ? 'Schedule post':'Change schedule'}</button>}
@@ -120,19 +119,14 @@ function PostCard({ post, drag, setDrag }) {
       </button>
       {failed && <div className="error">{post.deliveries.map(d => d.error && <div key={d.botId}>{d.group} · {d.error}</div>)}</div>}
       <div className="card-footer">
-        {sent ? <>
-          <span className="sent-mark"><Check size={16}/>{when(post.completedAt)}</span>
-          <div className="row badges">{post.deliveries.map(d => <span className={d.platform} title={d.group} key={d.botId}><BrandIcon platform={d.platform}/>{d.group}</span>)}</div>
-        </> : <>
-          {sending ? <span className="muted">Sending…</span>
-            : !managed ? <small title="Only your destination choices can be changed on this post.">{held ? 'On hold' : failed ? 'Owner review' : when(post.scheduledAt)} · Shared</small>
-            : held && !data.bots.length ? <small>On hold</small>
-            : held ? <button className="time schedule-held" onClick={schedule}><ArrowLeft size={15}/>Schedule</button>
-            : failed ? <button className="time" onClick={schedule}><RotateCw size={15}/>Retry</button>
-            : <div className="row"><TimeButton post={post}/>{post.manual && <Pin className="pin" aria-label="Custom time" size={14}/>}</div>}
-          <Targets active={active} deliveries={post.deliveries} compact={held} onToggle={sending || failed ? null : toggle}/>
-          {post.state === 'queued' && managed && <SendNowButton post={post}/>}
-        </>}
+        {sending ? <span className="muted">Sending…</span>
+          : !managed ? <small title="Only your destination choices can be changed on this post.">{held ? 'On hold' : failed ? 'Owner review' : when(post.scheduledAt)} · Shared</small>
+          : held && !data.bots.length ? <small>On hold</small>
+          : held ? <button className="time schedule-held" onClick={schedule}><ArrowLeft size={15}/>Schedule</button>
+          : failed ? <button className="time" onClick={schedule}><RotateCw size={15}/>Retry</button>
+          : <div className="row"><TimeButton post={post}/>{post.manual && <Pin className="pin" aria-label="Custom time" size={14}/>}</div>}
+        <Targets active={active} deliveries={post.deliveries} compact={held} onToggle={sending || failed ? null : toggle}/>
+        {post.state === 'queued' && managed && <SendNowButton post={post}/>}
       </div>
     </div>
   </article>
@@ -234,17 +228,4 @@ export function Board() {
       </section>
     </div>
   </>
-}
-
-export function HistoryPage() {
-  const {data} = usePortal()
-  const [query,setQuery] = useState('')
-  const posts = data.posts.filter(p => p.state === 'sent' && [p.handle,p.authorName,p.text,p.url].join(' ').toLowerCase().includes(query.toLowerCase()))
-  return <div className="narrow">
-    <div className="title-row"><h1>History</h1><label className="search"><Search size={17}/><input type="search" placeholder="Search sent posts" value={query} onChange={e => setQuery(e.target.value)}/></label></div>
-    <div className="stack">
-      {posts.map(post => <PostCard key={post.id} post={post}/>)}
-      {!posts.length && <div className="empty"><History/><h3>{query ? 'No matching posts' : 'No posts sent yet'}</h3><p>{query ? 'Try a different author or phrase.' : 'Delivered posts will appear here.'}</p></div>}
-    </div>
-  </div>
 }

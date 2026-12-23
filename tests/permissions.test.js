@@ -70,7 +70,9 @@ async function fixture(t) {
     return res.data
   }
   const state = (as='owner') => request(as,'GET','state')
-  const post = async (id,as) => (await state(as)).posts.find(p=>p.id===id)
+  const history = (as='owner') => request(as,'GET','history')
+  const post = async (id,as) => (await state(as)).posts.find(p=>p.id===id) ??
+    (await history(as)).posts.find(p=>p.id===id)
   const access = 'users/'+editorId+'/access'
   const grant = botIds => request('owner','PATCH',access,{botIds})
   let seq = 0
@@ -78,7 +80,7 @@ async function fixture(t) {
     url:'https://x.com/example/status/'+(++seq), ...fields,
   },status)
   const edit = (as,id,body,status) => request(as,'PATCH','posts/'+id,body,status)
-  return {discord,second,telegram,check,send,connect,request,state,post,access,grant,capture,edit,db,
+  return {discord,second,telegram,check,send,connect,request,state,history,post,access,grant,capture,edit,db,
     advance:async time => {now=time; await queue.tick()}}
 }
 
@@ -197,7 +199,7 @@ test('mixed posts redact protected routes and permit only scoped destination cha
 })
 
 test('history and provider errors follow current grants, including after a permission change', async t => {
-  const {discord,telegram,grant,capture,post,state,db,edit} = await fixture(t)
+  const {discord,telegram,grant,capture,post,state,history,db,edit} = await fixture(t)
   await grant([discord,telegram])
   const visible = (await capture('owner',{targets:[discord,telegram]})).post.id
   const hidden = (await capture('owner',{targets:[telegram]})).post.id
@@ -208,7 +210,8 @@ test('history and provider errors follow current grants, including after a permi
   db.prepare("UPDATE deliveries SET status='failed',error='restricted error' WHERE postId=? AND botId=?").run(partial,telegram)
   assert.ok(await post(hidden,'editor'))
   await grant([discord])
-  const view = await state('editor')
+  assert.deepEqual((await state('editor')).posts,[])
+  const view = await history('editor')
   assert.equal(await post(hidden,'editor'),undefined)
   for (const id of [visible,partial]) {
     const row = view.posts.find(p=>p.id===id)
@@ -291,7 +294,7 @@ test('a revoked key cannot finish an outstanding capture or submit another one',
 })
 
 test('worker rechecks outstanding routes after awaiting the first provider',async t=>{
-  const {discord,telegram,grant,capture,advance,post,send,state}=await fixture(t)
+  const {discord,telegram,grant,capture,advance,post,send,history}=await fixture(t)
   await grant([discord,telegram])
   const {post:{id}}=await capture('editorKey',{targets:[discord,telegram]})
   const first=Promise.withResolvers()
@@ -306,7 +309,7 @@ test('worker rechecks outstanding routes after awaiting the first provider',asyn
   assert.equal(send.mock.callCount(),1)
   assert.equal((await post(id)).state,'sent')
   assert.deepEqual(botIds(await post(id)),[discord])
-  assert.equal((await state('editor')).posts[0].deliveries[0].status,'sent')
+  assert.equal((await history('editor')).posts[0].deliveries[0].status,'sent')
 })
 
 test('stale queued routes fail closed at dispatch even without a cleanup pass',async t=>{

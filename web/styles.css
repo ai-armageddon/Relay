@@ -228,9 +228,6 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
 .full-picture.sample { aspect-ratio:1; max-height:none }
 .toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); font-size:13.5px; z-index:20; background:#202123; color:white; gap:10px; padding:13px 18px; border-radius:12px; box-shadow:0 4px 24px #0002; max-width:92vw; width:max-content }
 .toast button { color:#ddd; margin-left:12px }
-.search { display:flex; align-items:center; position:relative }
-.search svg { color:#85888b; position:absolute; left:12px }
-label.search input[type=search] { margin:0; font-weight:400; padding:9px 10px 9px 37px; width:245px }
 .settings section { margin-bottom:17px; padding:22px 26px 23px }
 .settings section p { margin:8px 0 0 }
 .settings .button { min-height:34px; font-size:13px; padding:0 12px; border-radius:9px }
@@ -346,7 +343,6 @@ label.search input[type=search] { margin:0; font-weight:400; padding:9px 10px 9p
   input,textarea { font-size:16px }
   .auth { padding-top:50px }
   .auth section { padding:24px }
-  .search,label.search input[type=search] { width:100% }
 }
 @media(max-width:365px) {
   .card-footer:has(.send-now)>div:first-child { flex:0 0 100% }

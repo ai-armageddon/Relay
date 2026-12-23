@@ -82,6 +82,12 @@ As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can 
 - The extension uses FXTwitter links by default. The bots send only the post link to Discord and Telegram, allowing the destination to render its own link preview. Disable **Use FXTwitter links** in the extension options to send only the original X link instead. Captured author and text remain available in the pipeline. Relay does not download or re-upload media.
 - **Needs attention** shows failed deliveries. Check the group first if the provider did not confirm a send, then choose **Retry**. Confirmed targets are skipped on retry. Fully delivered posts appear in **History**. Undo and removal cannot recall messages that reached a provider.
 
+### History
+
+History opens with the 25 most recent delivered posts you can access. **Load more** fetches the next 25. Search by author, handle, text or URL to find older posts without first loading earlier pages. When new results arrive while you’re searching or browsing older posts, choose **Refresh results** to return to the latest matches.
+
+The first startup after upgrading indexes the archive, which can take extra time and disk space for large workspaces. Searches of at least three characters use the full-text index on standard Node builds. Shorter searches can scan the archive. The regular pipeline refresh excludes delivered posts. While History is open, Relay checks for access changes and new deliveries without downloading the active queue.
+
 ## Self-host
 
 Use a dedicated HTTPS origin such as `https://relay.example.com`. Point a reverse proxy at the local Node port and preserve Host, Origin, cookies and Authorization. Set up the first administrator before distributing the URL. Run one instance per database with a process supervisor. The following generic build assumes dependencies are already available.

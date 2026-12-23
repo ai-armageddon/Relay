@@ -28,7 +28,8 @@ async function fixture(t, { demo = false, send, bots = [discord, telegram] } = {
     queue, ids, restart, ...options,
     at: value => { time = value },
     add: input => queue.add({ url: 'https://x.com/news/status/' + ++sequence, ...input }, 'alice'),
-    get: id => queue.list(queue.scope('alice')).find(post => post.id === id),
+    get: id => queue.list(queue.scope('alice')).find(post => post.id === id) ??
+      queue.reader.history(queue.scope('alice')).posts.find(post => post.id === id),
   }
 }
 
@@ -178,7 +179,7 @@ test('pause, routing, and credentials survive recreation from the same database'
   await resumed.tick()
   assert.equal(send.mock.callCount(), 1)
   assert.equal(send.mock.calls[0].arguments[0].token, telegram.token)
-  assert.equal(restart().list(resumed.scope('alice'))[0].state, 'sent')
+  assert.equal(restart().reader.history(resumed.scope('alice')).posts[0].state, 'sent')
 })
 
 test('demo connections and delivery bypass both provider APIs', async t => {

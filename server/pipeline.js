@@ -3,6 +3,7 @@ import { checkBot, sendPost } from './bots.js'
 import { Accounts } from './accounts.js'
 import { parseDaily, spreadTimes } from './daily.js'
 import { Destinations } from './destinations.js'
+import { PostReader } from './history.js'
 
 export function fail(status, message) {
   throw Object.assign(new Error(message), { status })
@@ -78,6 +79,7 @@ export class Pipeline {
         db.exec('ALTER TABLE settings ADD COLUMN daily TEXT')
       }
       this.destinations.migrate()
+      this.reader = new PostReader(this)
       // Legacy rows only identify the original submitter. No implicit grants.
       if (!db.prepare("PRAGMA table_info(deliveries)").all().some(column => column.name === 'authorizedBy')) {
         db.exec(`ALTER TABLE deliveries ADD COLUMN authorizedBy TEXT;
@@ -178,9 +180,9 @@ export class Pipeline {
   // dispatched provider request may finish, but each later send is checked again.
   cancelRevoked(postId = null) {
     const removed = this.db.prepare(`DELETE FROM deliveries
-      WHERE (? IS NULL OR postId=?) AND status IN ('pending','failed') AND NOT EXISTS (
+      WHERE ${postId === null ? '' : 'postId=? AND '}status IN ('pending','failed') AND NOT EXISTS (
         SELECT 1 FROM permitted_deliveries p WHERE p.postId=deliveries.postId AND p.botId=deliveries.botId
-      ) RETURNING postId`).all(postId,postId)
+      ) RETURNING postId`).all(...(postId===null ? [] : [postId]))
     let changed = false
     for (const id of new Set(removed.map(row => row.postId))) {
       this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(id)
@@ -272,27 +274,7 @@ export class Pipeline {
   }
 
   list(scope) {
-    const posts = this.db.prepare(`SELECT id,url,handle,authorName,text,imageUrl,avatarUrl,state,
-      creator,scheduledAt,manual,completedAt,createdAt FROM posts
-      ORDER BY scheduledAt IS NULL, scheduledAt, completedAt DESC, rowid DESC`).all()
-    const routes = new Map(posts.map(p => [p.id, []]))
-    for (const { postId, ...d } of this.db.prepare(`SELECT d.postId,d.botId,d.status,d.error,b.platform,b.revision,COALESCE(d.sentLabel,b."group") AS "group"
-      FROM deliveries d JOIN bots b ON b.id=d.botId ORDER BY b.rowid`).all()) routes.get(postId).push(d)
-    const result = []
-    for (const post of posts) {
-      const access = this.access(scope,post,routes.get(post.id))
-      if (!access) continue
-      const {creator, ...view} = post
-      const {visible,canManage} = access
-      // A failure on another destination must not appear in this user's queue.
-      if (!canManage && visible.every(d => d.status === 'sent')) {
-        view.state = 'sent'
-        view.completedAt ??= view.scheduledAt ?? view.createdAt
-        view.scheduledAt = null
-      }
-      result.push({...view, manual:!!view.manual, deliveries:visible, canManage})
-    }
-    return result
+    return this.reader.board(scope).posts
   }
 
   validateTargets(targets, scope) {
@@ -371,7 +353,7 @@ export class Pipeline {
       this.validateTargets(targets,scope)
       // Separate members can capture the same URL for disjoint destinations.
       // Subsequent routing changes must not create a duplicate for either one.
-      const overlap = this.db.prepare(`SELECT d.botId FROM deliveries d JOIN posts p ON p.id=d.postId
+      const overlap = this.db.prepare(`SELECT d.botId FROM posts p CROSS JOIN deliveries d ON p.id=d.postId
         WHERE p.id!=? AND p.url LIKE ? AND p.state!='sent'`).all(id,'%/status/'+post.url.split('/').pop())
       if (overlap.some(d => targets.includes(d.botId))) fail(409, 'This post is already assigned to that destination.')
       // A target list replaces only visible, unsent selections. Retain the

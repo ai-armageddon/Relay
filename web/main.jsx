@@ -1,14 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Layers3, History, Settings as Cog, LogOut, ChevronDown, Check, X, CircleAlert } from 'lucide-react'
 import { Picture, Portal, Wordmark, Menu, usePortal } from './shared'
-import { Board, HistoryPage } from './Board'
+import { Board } from './Board'
+import { HistoryPage } from './History'
 import { Settings, Credentials, Modals } from './Settings'
 import './styles.css'
+import './history.css'
 
-async function request(path, method = 'GET', body) {
+async function request(path, method = 'GET', body, signal) {
   const result = await fetch('/api' + path, {
-    method, headers: { 'Content-Type':'application/json' }, body:body && JSON.stringify(body),
+    method, signal, headers: { 'Content-Type':'application/json' }, body:body && JSON.stringify(body),
     redirect:'error', credentials:'same-origin', cache:'no-store',
   })
   const response = await result.json()
@@ -108,15 +110,16 @@ function App() {
     setToast({message,error})
     timer.current=setTimeout(()=>setToast(null),4200)
   }
-  function show(type, args={}) { setModal({type, ...args}); setError('') }
+  const show = useCallback((type, args={}) => { setModal({type, ...args}); setError('') }, [])
   function close() { if (!busy) {setModal(null);setError('')} }
   async function refresh(initial=false) {
     const version = ++generation.current
     try {
-      let state = await request('/state')
+      const path = location.hash==='#history' ? '/state?view=history' : '/state'
+      let state = await request(path)
       if (initial && state.demo && !state.user && !location.hash.startsWith('#invite=') && !sessionStorage.getItem('signedOut')) {
         await request('/login','POST',demoLogin)
-        state = await request('/state')
+        state = await request(path)
       }
       if (version !== generation.current) return
       const scope = state.user ? JSON.stringify([state.user.id, state.user.admin, state.bots.map(b=>b.id)]) : ''
@@ -128,7 +131,8 @@ function App() {
         }
       } else {
         setModal(current => {
-          if (!current?.post) return current
+          // Sent posts live outside the board snapshot. A scope change above still closes the preview.
+          if (!current?.post || (current.type === 'preview' && current.post.state === 'sent')) return current
           const post = state.posts.find(p => p.id === current.post.id)
           if (!post || (current.type !== 'preview' && (!post.canManage || ['sent','sending'].includes(post.state)))) return null
           return {...current,post}
@@ -169,7 +173,12 @@ function App() {
   const edit = (post,body,message) => change('/posts/'+post.id,'PATCH',body,message)
   useEffect(() => {
     refresh(true)
-    const hash = () => { setRoute(location.hash);setModal(null);window.scrollTo(0,0) }
+    const hash = event => {
+      setRoute(location.hash)
+      setModal(null)
+      window.scrollTo(0,0)
+      if (new URL(event.oldURL).hash==='#history' || location.hash==='#history') refresh()
+    }
     window.addEventListener('hashchange', hash)
     const id = setInterval(() => { if (!document.hidden) refresh() }, 5000)
     const visible = () => { if (!document.hidden) refresh() }
@@ -183,7 +192,9 @@ function App() {
       history.replaceState(null,'',location.pathname+location.search+'#pipeline');setRoute('#pipeline');setError('')
     }}/> : data.user ? <>
       <Header current={current}/>
-      <main className="container"><Page key={lastScope.current}/></main>
+      <main className="container">
+        {data.historyOnly && current!=='history' ? <p role="status">Loading…</p> : <Page key={lastScope.current}/>}
+      </main>
       <Modals/>
     </> : <Login/>}
     {(toast || offline) && <div className="toast" role="status">
