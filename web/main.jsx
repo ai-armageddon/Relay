@@ -63,6 +63,33 @@ function Login() {
   </main>
 }
 
+function Join({token,onJoined}) {
+  const {data,change,busy,dialogError,clearError} = usePortal()
+  async function accept(event) {
+    event.preventDefault()
+    const credentials = Object.fromEntries(new FormData(event.currentTarget))
+    if (await change('/invites/redeem','POST',{token,...credentials})) onJoined()
+  }
+  return <main className="auth">
+    <Wordmark/>
+    <section>
+      <h1>Join Relay</h1>
+      {data.user ? <>
+        <p>You are signed in as {data.user.username}. Sign out first, or open the invitation in a private browser window.</p>
+        <button className="button" disabled={busy} onClick={()=>{sessionStorage.setItem('signedOut','1');change('/logout','POST')}}>Sign out</button>
+      </> : <>
+        <p>Choose your own username and password. The workspace owner controls which destinations you can manage.</p>
+        <form method="post" onSubmit={accept}>
+          <Credentials/>
+          {dialogError && <p role="alert" className="error">{dialogError}</p>}
+          <button className="button primary" disabled={busy}>{busy ? 'Joining…' : 'Join workspace'}</button>
+        </form>
+      </>}
+      <a className="small-link" href="#pipeline" onClick={clearError}>Back to Relay</a>
+    </section>
+  </main>
+}
+
 function App() {
   const [data,setData] = useState(null)
   const [route,setRoute] = useState(location.hash)
@@ -75,6 +102,7 @@ function App() {
   const lastScope = useRef('')
   const timer = useRef(null)
   const [current,title,,Page] = pages.find(([id]) => '#'+id === route) || pages[0]
+  const joining = route.startsWith('#invite=')
   function notify(message,error=false) {
     clearTimeout(timer.current)
     setToast({message,error})
@@ -86,7 +114,7 @@ function App() {
     const version = ++generation.current
     try {
       let state = await request('/state')
-      if (initial && state.demo && !state.user && !sessionStorage.getItem('signedOut')) {
+      if (initial && state.demo && !state.user && !location.hash.startsWith('#invite=') && !sessionStorage.getItem('signedOut')) {
         await request('/login','POST',demoLogin)
         state = await request('/state')
       }
@@ -148,10 +176,12 @@ function App() {
     document.addEventListener('visibilitychange',visible)
     return () => { clearInterval(id); window.removeEventListener('hashchange', hash); document.removeEventListener('visibilitychange',visible) }
   },[])
-  useEffect(()=> { document.title='Relay · '+title },[title])
+  useEffect(()=> { document.title='Relay · '+(joining ? 'Join workspace' : title) },[title,joining])
   if (!data) return <div className="loading"><Wordmark/>{offline && <p>Reconnecting to the server…</p>}</div>
-  return <Portal.Provider value={{data,modal,show,close,change,submit,edit,busy,dialogError,clearError:()=>setError('')}}>
-    {data.user ? <>
+  return <Portal.Provider value={{data,modal,show,close,change,submit,edit,request,busy,dialogError,clearError:()=>setError('')}}>
+    {joining ? <Join token={route.slice('#invite='.length)} onJoined={()=>{
+      history.replaceState(null,'',location.pathname+location.search+'#pipeline');setRoute('#pipeline');setError('')
+    }}/> : data.user ? <>
       <Header current={current}/>
       <main className="container"><Page key={lastScope.current}/></main>
       <Modals/>

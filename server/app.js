@@ -8,7 +8,7 @@ import { BotError, checkBot, checkIdentity, discoverTelegramChats } from './bots
 import { isIP } from 'node:net'
 
 const root = fileURLToPath(new URL('../dist/', import.meta.url))
-const types = { '.css':'text/css', '.js':'text/javascript', '.html':'text/html', '.svg':'image/svg+xml', '.woff2':'font/woff2', '.webp':'image/webp', '.txt':'text/plain; charset=utf-8' }
+const types = { '.css':'text/css', '.js':'text/javascript', '.html':'text/html', '.svg':'image/svg+xml', '.png':'image/png', '.woff2':'font/woff2', '.webp':'image/webp', '.txt':'text/plain; charset=utf-8' }
 
 async function serveFile(path, res) {
   const full = resolve(root, path === '/' ? 'index.html' : path.slice(1))
@@ -74,14 +74,25 @@ export async function createApp(db, options) {
     // key revocation, or grant changes while uploading take effect here.
     const user = isKey ? accounts.fromKey(/^Bearer (\S+)$/i.exec(authorization)?.[1]) : accounts.session(session)
     if (isKey && !user) fail(401, 'Invalid extension key. Reconnect in extension options.')
+    const record = (action, detail) => accounts.record(user,action,detail,isKey ? 'extension' : 'portal')
+    const postDetail = id => {
+      const post = db.prepare('SELECT url,state,scheduledAt FROM posts WHERE id=?').get(id)
+      const destinations = db.prepare(`SELECT b.id,b.platform,b."group" FROM deliveries d JOIN bots b ON d.botId=b.id WHERE d.postId=?`).all(id)
+      return {postId:id,...post,destinations}
+    }
+    const memberDetail = id => ({memberId:id,member:accounts.list().find(a=>a.id===id)?.username})
     const undo = path.match(/^\/api\/posts\/([a-f0-9-]+)\/undo$/)
     if (method === 'GET' && path === '/api/extension' && isKey) return { username: user.username }
     if (method === 'POST' && user && path === '/api/posts') {
       const { url, authorName, handle, text, imageUrl, avatarUrl, targets, hold } = body
-      return queue.add({ url, authorName, handle, text, imageUrl, avatarUrl, targets, hold }, user.id)
+      const result = queue.add({ url, authorName, handle, text, imageUrl, avatarUrl, targets, hold }, user.id)
+      record('post.added',postDetail(result.post.id))
+      return result
     }
     if (method === 'POST' && user && undo) {
+      const detail = postDetail(undo[1])
       queue.undo(undo[1], body.undoToken, user.id)
+      record('post.undone',detail)
       return {}
     }
     if (isKey) fail(403, 'Sign in to the portal for this action.')
@@ -93,16 +104,24 @@ export async function createApp(db, options) {
       const {buffer,paused,deliveryEnabled,manualOnly} = queue.config()
       return { ...info, buffer, paused, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
+        ...(user.admin && {invites:accounts.listInvites(),activity:accounts.activity()}),
         posts: queue.list(scope),
         bots: user.admin ? bots : bots.map(({id,platform,group}) => ({id,platform,group})) }
     }
-    if (method === 'POST' && ['/api/setup','/api/login'].includes(path)) {
+    if (method === 'POST' && ['/api/setup','/api/login','/api/invites/redeem'].includes(path)) {
       const ip = clientAddress(req, trustLoopbackProxy)
       const now = Date.now()
       for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k)
       const tracker = attempts.get(ip) || { until: now + 60000, count: 0 }
       if (++tracker.count > 15) fail(429, 'Too many attempts. Wait a minute and try again.')
       attempts.set(ip, tracker)
+      if (path === '/api/invites/redeem') {
+        if (user) fail(409, 'Sign out before accepting an invitation.')
+        const login = await accounts.redeemInvite(body.token,body.username,body.password)
+        attempts.delete(ip)
+        setSession(res,login.session)
+        return {}
+      }
       if (path === '/api/setup') {
         if (accounts.count()) fail(409, 'An administrator already exists.')
         if (!setupCode || body.code !== setupCode) fail(403, 'Enter the code from the private setup file.')
@@ -111,6 +130,7 @@ export async function createApp(db, options) {
         setup?.clear()
       }
       const login = await accounts.login(body.username, body.password)
+      accounts.record(login.user,'account.login')
       attempts.delete(ip)
       accounts.logout(session)
       setSession(res, login.session)
@@ -118,23 +138,54 @@ export async function createApp(db, options) {
     }
     if (!user) fail(401, 'Sign in to continue.')
     const immediate = path.match(/^\/api\/posts\/([a-f0-9-]+)\/send-now$/)
-    if (method === 'POST' && immediate) return queue.sendNow(immediate[1],user.id,body)
+    if (method === 'POST' && immediate) {
+      try {
+        const result = await queue.sendNow(immediate[1],user.id,body)
+        record('post.sent',postDetail(immediate[1]))
+        return result
+      } catch (error) {
+        if (error.status === 502) record('post.send-unconfirmed',postDetail(immediate[1]))
+        throw error
+      }
+    }
     if (method === 'POST' && path === '/api/logout') {
       accounts.logout(session)
       setSession(res, '')
+      record('account.logout')
     } else if (path === '/api/key' && method === 'POST') {
-      return { key: accounts.issueKey(user.id) }
+      const key = accounts.issueKey(user.id)
+      record('key.issued')
+      return { key }
     } else if (path === '/api/key' && method === 'DELETE') {
       accounts.revokeKey(user.id)
+      record('key.revoked')
     } else if (path === '/api/settings' && method === 'PATCH') {
       if (!user.admin) fail(403, 'Only the owner can change pipeline settings.')
       queue.settings(body)
+      const {buffer,paused} = queue.config()
+      record('settings.updated',{buffer,paused})
     } else if (/^\/api\/posts\/[a-f0-9-]+$/.test(path) && ['PATCH','DELETE'].includes(method)) {
       const id = path.split('/').pop()
-      if (method === 'DELETE') queue.remove(id,user.id)
-      else queue.edit(id,body,user.id)
+      if (method === 'DELETE') {
+        const detail = postDetail(id)
+        queue.remove(id,user.id)
+        record('post.removed',detail)
+      } else {
+        queue.edit(id,body,user.id)
+        record('post.updated',{...postDetail(id),mode:body.mode})
+      }
     } else {
       if (!user.admin) fail(403, 'Administrator access required.')
+      if (method === 'GET' && path === '/api/activity') {
+        const before = new URLSearchParams(req.url.split('?')[1]).get('before')
+        return accounts.activity(before === null ? null : Number(before))
+      }
+      if (method === 'POST' && path === '/api/invites') return accounts.createInvite(user,body.botIds)
+      const invite = path.match(/^\/api\/invites\/([a-f0-9-]+)$/)
+      if (invite && method === 'DELETE') {
+        accounts.revokeInvite(user,invite[1])
+        return {}
+      }
       if (method === 'POST' && ['/api/bots/telegram/chats','/api/bots/check'].includes(path)) {
         if (demo) fail(403, 'The demo uses sample destinations only.')
         const discover = path === '/api/bots/telegram/chats'
@@ -154,13 +205,31 @@ export async function createApp(db, options) {
       const access = path.match(/^\/api\/users\/([a-f0-9-]+)\/access$/)
       const account = path.match(/^\/api\/bot-accounts\/([a-f0-9-]+)$/)
       const destination = path.match(/^\/api\/bots\/([a-f0-9-]+)$/)
-      if (access && method === 'PATCH') queue.changeAccess(access[1],body.botIds)
-      else if (account && method === 'PATCH') await queue.destinations.editAccount(account[1],body)
-      else if (destination && method === 'PATCH') await queue.destinations.editRoute(destination[1],body)
-      else if (path === '/api/users' && method === 'POST') await accounts.create(body.username, body.password,{botIds:body.botIds})
-      else if (path === '/api/bots' && method === 'POST') await queue.connect(body)
-      else if (/^\/api\/users\/[a-f0-9-]+$/.test(path) && method === 'DELETE') queue.removeMember(path.split('/').pop())
-      else if (/^\/api\/bots\/[a-f0-9-]+$/.test(path) && method === 'DELETE') queue.disconnect(path.split('/').pop())
+      if (access && method === 'PATCH') {
+        queue.changeAccess(access[1],body.botIds)
+        record('member.access-updated',{...memberDetail(access[1]),botIds:body.botIds})
+      } else if (account && method === 'PATCH') {
+        await queue.destinations.editAccount(account[1],body)
+        record('bot.account-updated',{accountId:account[1]})
+      } else if (destination && method === 'PATCH') {
+        await queue.destinations.editRoute(destination[1],body)
+        record('destination.updated',{botId:destination[1]})
+      } else if (path === '/api/users' && method === 'POST') {
+        const member = await accounts.create(body.username, body.password,{botIds:body.botIds})
+        record('member.added',{memberId:member.id,member:member.username,botIds:body.botIds ?? []})
+      } else if (path === '/api/bots' && method === 'POST') {
+        const botId = await queue.connect(body)
+        record('destination.connected',{botId})
+      } else if (/^\/api\/users\/[a-f0-9-]+$/.test(path) && method === 'DELETE') {
+        const id = path.split('/').pop()
+        const detail = memberDetail(id)
+        queue.removeMember(id)
+        record('member.removed',detail)
+      } else if (/^\/api\/bots\/[a-f0-9-]+$/.test(path) && method === 'DELETE') {
+        const botId = path.split('/').pop()
+        queue.disconnect(botId)
+        record('destination.disconnected',{botId})
+      }
       else fail(404, 'Unknown request.')
     }
     return {}

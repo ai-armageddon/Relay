@@ -9,12 +9,16 @@ import { pathToFileURL } from 'node:url'
 import { unzipSync } from 'fflate'
 import { releaseTarget, releaseTempDir } from './release-target.js'
 
-const {origin:target, out, filename} = releaseTarget(process.argv.slice(2))
+const args = process.argv.slice(2)
+// Explicit offline alternative for environments that prohibit listening sockets.
+// It exercises the real request handler but does not verify TCP transport.
+const inProcess = args.includes('--in-process')
+const {origin:target, out, filename} = releaseTarget(args.filter(arg=>arg!=='--in-process'))
 const archive = resolve(out,filename)
 const hash = createHash('sha256').update(readFileSync(archive)).digest('hex')
 assert.equal(readFileSync(archive+'.sha256','utf8').trim(),hash+'  '+filename)
 const files = execFileSync('tar',['-tzf',archive],{encoding:'utf8'}).trim().split('\n')
-assert.ok(files.every(name => /^(server\/|dist\/|dist\/assets\/|package\.json|server\/\w+\.js|dist\/(index\.html|third-party-notices\.txt|relay\.svg|relay-extension\.zip|assets\/[\w-]+\.(css|js|woff2)))$/.test(name)))
+assert.ok(files.every(name => /^(server\/|dist\/|dist\/assets\/|package\.json|server\/\w+\.js|dist\/(index\.html|third-party-notices\.txt|relay\.svg|relay-share\.png|relay-extension\.zip|assets\/[\w-]+\.(css|js|woff2)))$/.test(name)))
 const dir = releaseTempDir()
 execFileSync('tar',['-xzf',archive,'-C',dir])
 const manifest = JSON.parse(readFileSync(join(dir,'package.json')))
@@ -33,11 +37,26 @@ const db = openDatabase(':memory:')
 const {server,queue} = await createApp(db,{...options,setupCode:Symbol()})
 assert.equal(queue.deliveryEnabled,false)
 try {
-  server.listen(0,'127.0.0.1')
-  await once(server,'listening')
-  const base = 'http://127.0.0.1:'+server.address().port
+  let base
+  if (!inProcess) {
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+    base = 'http://127.0.0.1:'+server.address().port
+  }
   async function read(path) {
-    const response = await fetch(base+path,{redirect:'error'})
+    let response
+    if (inProcess) {
+      const headers = new Headers()
+      let status = 200
+      const req = {method:'GET',url:path,headers:{host:new URL(target).host},socket:{remoteAddress:'127.0.0.1'}}
+      const res = {
+        setHeader(name,value) { headers.set(name,value) },
+        writeHead(code,values) { status=code; for (const [name,value] of Object.entries(values)) headers.set(name,value) },
+        end(body) { response = new Response(body,{status,headers}) }
+      }
+      await server.listeners('request')[0](req,res)
+      assert.ok(response,'Handler did not end the response')
+    } else response = await fetch(base+path,{redirect:'error'})
     assert.equal(response.status,200)
     assert.equal(response.headers.get('set-cookie'),null)
     return response
@@ -45,6 +64,20 @@ try {
   assert.deepEqual(await (await read('/healthz')).json(),{status:'ok'})
   assert.deepEqual(await (await read('/api/state')).json(),{user:null,demo:false,setup:true,needsCode:true})
   const html = await (await read('/')).text()
+  assert.ok(html.includes(`<link rel="canonical" href="${target}/"`))
+  assert.ok(html.includes(`property="og:url" content="${target}/"`))
+  assert.ok(html.includes(`property="og:image" content="${target}/relay-share.png"`))
+  assert.ok(html.includes(`name="twitter:image" content="${target}/relay-share.png"`))
+  assert.match(html, /name="twitter:card" content="summary_large_image"/)
+  assert.match(html, /property="og:image:alt" content="[^"]+"/)
+  assert.match(html, /name="twitter:image:alt" content="[^"]+"/)
+  const share = await read('/relay-share.png')
+  assert.equal(share.headers.get('content-type'),'image/png')
+  const image = Buffer.from(await share.arrayBuffer())
+  assert.deepEqual(image.subarray(0,8),Buffer.from('89504e470d0a1a0a','hex'))
+  assert.equal(image.readUInt32BE(16),1200)
+  assert.equal(image.readUInt32BE(20),630)
+  assert.ok(image.equals(readFileSync('web/public/relay-share.png')))
   const assets = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map(m=>m[1])
   assert.ok(assets.some(asset=>asset.endsWith('.js')))
   assert.ok(assets.some(asset=>asset.endsWith('.css')))
@@ -63,8 +96,8 @@ try {
   assert.deepEqual(manifest.optional_host_permissions,['https://'+new URL(target).hostname+'/*'])
   assert.deepEqual(manifest.content_scripts[0].matches,['https://x.com/*','https://www.x.com/*','https://mobile.x.com/*'])
   assert.ok(Buffer.from(extension['portal.js']).toString().includes(target))
-  console.log('Pass: release checksum, allowlist, empty-state refusal, isolated HTTP readiness, anonymous state, UI assets and target-only ZIP')
+  console.log('Pass: release checksum, allowlist, empty-state refusal, '+(inProcess?'in-process request handling (no TCP listener)':'isolated HTTP readiness')+', anonymous state, UI assets, social cards and target-only ZIP')
 } finally {
-  await new Promise(resolve=>server.close(resolve))
+  if (server.listening) await new Promise(resolve=>server.close(resolve))
   db.close()
 }

@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react'
-import { Check, ChevronRight, Copy, KeyRound, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
+import { Check, ChevronRight, Copy, History, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
 import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
 import { SendNowDialog } from './Board'
 
@@ -85,7 +85,7 @@ export function Settings() {
       </div>
     </section>
     {admin && <section>
-      <div className="row between"><h2><Users size={20}/>Team</h2><button onClick={() => show('user')} className="button"><Plus size={16}/>Add login</button></div>
+      <div className="row between team-heading"><h2><Users size={20}/>Team</h2><div className="row team-buttons"><button onClick={() => show('user')} className="button"><Plus size={16}/>Add login</button><button onClick={() => show('invite')} className="button primary"><Link2 size={16}/>Invite member</button></div></div>
       <p>Choose which destinations each member can see and use in Relay and the Chrome extension. New destinations need a separate grant.</p>
       {data.users.map(user => {
         const groups = data.bots.filter(bot => user.botIds?.includes(bot.id)).map(bot => [brand(bot.platform),bot.name,bot.group].join(' · '))
@@ -100,14 +100,72 @@ export function Settings() {
           </div>}
         </div>
       })}
+      {!!data.invites?.length && <div className="pending-invites">
+        <h3>Pending invitations</h3>
+        {data.invites.map(invite => <div key={invite.id} className="setting-item team-row">
+          <Link2 size={20}/>
+          <div className="team-info"><b>Single-use invitation</b><small>{data.bots.filter(bot=>invite.botIds.includes(bot.id)).map(bot=>brand(bot.platform)+' · '+bot.group).join(', ') || 'No destinations'}</small>
+            <small>Expires {new Date(invite.expiresAt).toLocaleString()} · Created {new Date(invite.createdAt).toLocaleDateString()}</small></div>
+          <button className="button" onClick={()=>show('confirm',{title:'Revoke invitation?',message:'This link will no longer be usable. Existing members are unaffected.',path:'/invites/'+invite.id,label:'Revoke'})}>Revoke</button>
+        </div>)}
+      </div>}
     </section>}
+    {admin && <Activity/>}
   </div>
 }
 
-function MemberAccess({member}) {
-  const {data,submit,busy} = usePortal()
+const actionLabels = {
+  'invite.created':'Created an invitation','invite.accepted':'Joined by invitation','invite.revoked':'Revoked an invitation',
+  'account.login':'Signed in','account.logout':'Signed out','key.issued':'Created or replaced an extension key','key.revoked':'Revoked an extension key',
+  'post.added':'Added a post','post.updated':'Updated a post','post.removed':'Removed a post','post.undone':'Undid a capture',
+  'post.sent':'Sent a post now','post.send-unconfirmed':'Requested immediate delivery (not fully confirmed)',
+  'member.added':'Added a login','member.access-updated':'Changed destination access','member.removed':'Removed a member',
+  'settings.updated':'Updated pipeline settings','bot.account-updated':'Updated a bot account',
+  'destination.updated':'Updated a destination','destination.connected':'Connected a destination','destination.disconnected':'Disconnected a destination',
+}
+
+function Activity() {
+  const {data,request} = usePortal()
+  const [older,setOlder] = useState(null)
+  const [loading,setLoading] = useState(false)
+  const [error,setError] = useState('')
+  const page = older ?? data.activity ?? {events:[],next:null}
+  async function next() {
+    setLoading(true);setError('')
+    try {setOlder(await request('/activity?before='+page.next))}
+    catch (e) {setError(e.message)}
+    finally {setLoading(false)}
+  }
+  return <section>
+    <div className="row between"><h2><History size={20}/>Team activity</h2>{older && <button className="button" disabled={loading} onClick={()=>{setOlder(null);setError('')}}>Latest</button>}</div>
+    <p>Account and board changes, including extension captures. Only you can see this log.</p>
+    {page.events.length ? <ul className="activity-list">{page.events.map(event=>{
+      const detail = event.detail
+      const names = detail.destinations?.map(bot=>brand(bot.platform)+' · '+bot.group) ?? detail.botIds?.map(id=>{
+        const bot = data.bots.find(bot=>bot.id===id)
+        return bot ? brand(bot.platform)+' · '+bot.group : id
+      })
+      const bot = data.bots.find(bot=>bot.id===detail.botId)
+      return <li key={event.id}>
+        <div className="row between activity-head"><b>{event.username}</b><time dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleString()}</time></div>
+        <div>{actionLabels[event.action] ?? event.action}{detail.member && ' · '+detail.member}{detail.mode && ' · '+detail.mode}{event.source==='extension' && ' · Chrome extension'}</div>
+        {detail.url && <small>{detail.url}</small>}
+        {names?.length>0 && <small>{names.join(', ')}</small>}
+        {detail.botId && <small>{bot ? brand(bot.platform)+' · '+bot.group : detail.botId}</small>}
+        {detail.inviteId && <small>Invitation {detail.inviteId.slice(0,8)}</small>}
+      </li>
+    })}</ul> : <p>No activity recorded yet.</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+    {page.next && <button className="button" disabled={loading} onClick={next}>{loading ? 'Loading…':'Older activity'}</button>}
+  </section>
+}
+
+function MemberAccess({member,invite=false}) {
+  const {data,submit,change,busy,close} = usePortal()
   const initialIds = member?.botIds ?? []
   const [selectedIds,setSelectedIds] = useState(initialIds)
+  const [created,setCreated] = useState(null)
+  const [copied,setCopied] = useState('')
   const botIds = data.bots.filter(bot => selectedIds.includes(bot.id)).map(bot => bot.id)
   const revoking = initialIds.some(id => !botIds.includes(id))
   const current = member && data.users.find(user => user.id === member.id)
@@ -115,17 +173,34 @@ function MemberAccess({member}) {
   const stale = member && (!current || current.admin || currentIds.length !== initialIds.length ||
     currentIds.some(id => !initialIds.includes(id)))
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault()
     if (stale || busy) return
     if (member) return submit('/users/'+member.id+'/access','PATCH',{botIds},'Destination access updated')
+    if (invite) {
+      const result = await change('/invites','POST',{botIds})
+      if (result) setCreated(result)
+      return
+    }
     const credentials = Object.fromEntries(new FormData(event.currentTarget))
     submit('/users','POST',{...credentials,botIds},'Login added')
   }
 
-  return <Dialog title={member ? 'Edit access for '+member.username : 'Add login'}>
+  if (created) {
+    const link = location.origin+'/#invite='+created.token
+    return <Dialog title="Invitation ready">
+      <p>Copy and share this link privately. It can be used once and expires {new Date(created.expiresAt).toLocaleString()}. The recipient will choose their username and password.</p>
+      <input aria-label="Invitation link" autoComplete="off" readOnly value={link} onFocus={e=>e.target.select()}/>
+      <small>This is the only time Relay displays the link. Revoke it in Team if you no longer intend to use it.</small>
+      <div className="row between"><button className="button" onClick={async()=>{
+        try {await navigator.clipboard.writeText(link);setCopied('Copied')}
+        catch {setCopied('Select and copy the link above.')}
+      }}><Copy size={16}/>{copied || 'Copy link'}</button><button className="button primary" onClick={close}>Done</button></div>
+    </Dialog>
+  }
+  return <Dialog title={invite ? 'Invite a member' : member ? 'Edit access for '+member.username : 'Add login'}>
     <form method="post" onSubmit={save}>
-      {!member && <Credentials/>}
+      {invite ? <p>The recipient chooses their own login. Select only destinations they should be able to see and manage.</p> : !member && <Credentials/>}
       <fieldset disabled={busy || stale}>
         <legend>Destination access</legend>
         {data.bots.length ? <div className="access-options">
@@ -139,7 +214,7 @@ function MemberAccess({member}) {
       </fieldset>
       {stale ? <p role="alert" className="error">This login or its access changed. Close this dialog and review the current settings.</p>
         : revoking && <p role="status" className="access-warning">Removing access cancels this member’s pending deliveries to the unchecked destinations. Messages already sent or in progress cannot be recalled.</p>}
-      <Footer label={member ? 'Save access':'Add login'} disabled={stale}/>
+      <Footer label={invite ? 'Create invitation' : member ? 'Save access':'Add login'} disabled={stale}/>
     </form>
   </Dialog>
 }
@@ -524,6 +599,7 @@ export function Modals() {
     case 'sendNow': return <SendNowDialog post={modal.post} receipt={modal.receipt}/>
     case 'preview': return <Dialog title="Post preview"><Details post={modal.post}/></Dialog>
     case 'user': return data.user.admin && !modal.member?.admin && <MemberAccess member={modal.member}/>
+    case 'invite': return data.user.admin && <MemberAccess invite/>
     case 'buffer': return data.user.admin && <Dialog title="Post buffer">
       <form onSubmit={e => {e.preventDefault(); submit('/settings','PATCH',{buffer:Number(e.target.buffer.value)},'Post buffer updated')}}>
         <label>Minutes between posts<input type="number" required name="buffer" min="1" max="10080" defaultValue={data.buffer}/></label>

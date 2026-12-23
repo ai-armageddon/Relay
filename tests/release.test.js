@@ -58,3 +58,37 @@ test('the packaged extension pins the requested HTTPS origin and leaves generic 
     assert.ok(Buffer.from(dev[name]).equals(readFileSync('extension/'+name)))
   }
 })
+
+test('Relay has complete static social metadata and an accessible share PNG', () => {
+  const head = readFileSync('web/index.html','utf8').split('</head>')[0]
+  const origin = 'https://repost.agentcmd.cloud'
+  const tags = new Map()
+  for (const [,name,value] of head.matchAll(/<meta (?:name|property)="([^"]+)" content="([^"]+)"\s*\/>/g)) {
+    assert.ok(!tags.has(name),`Duplicate meta tag: ${name}`)
+    tags.set(name,value)
+  }
+  assert.match(head,/<title>Relay · Pipeline<\/title>/)
+  assert.match(head,/<link rel="icon" href="\/relay\.svg"/)
+  assert.ok(head.includes(`rel="canonical" href="${origin}/"`))
+  assert.ok(tags.get('description')?.includes('Discord and Telegram'))
+  assert.equal(tags.get('og:type'),'website')
+  assert.equal(tags.get('og:site_name'),'Relay')
+  assert.equal(tags.get('og:url'),origin+'/')
+  assert.ok(tags.get('og:title')?.includes('Relay'))
+  assert.equal(tags.get('og:description'),tags.get('description'))
+  assert.equal(tags.get('og:image'),origin+'/relay-share.png')
+  assert.equal(tags.get('og:image:type'),'image/png')
+  assert.equal(tags.get('twitter:card'),'summary_large_image')
+  for (const name of ['title','description','image','image:alt']) {
+    assert.equal(tags.get('twitter:'+name),tags.get('og:'+name))
+  }
+  assert.match(tags.get('og:image:alt'),/Relay paper-plane logo.*Discord and Telegram/)
+  const png=readFileSync('web/public/relay-share.png')
+  assert.deepEqual(png.subarray(0,8),Buffer.from('89504e470d0a1a0a','hex'))
+  assert.equal(png.subarray(12,16).toString(),'IHDR')
+  assert.equal(png.readUInt32BE(16),1200)
+  assert.equal(png.readUInt32BE(20),630)
+  assert.equal(Number(tags.get('og:image:width')),png.readUInt32BE(16))
+  assert.equal(Number(tags.get('og:image:height')),png.readUInt32BE(20))
+  assert.ok(png.length < 5_000_000)
+})

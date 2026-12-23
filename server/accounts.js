@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 
 const scryptAsync = promisify(scrypt);
 const sessionLifetime = 14 * 24 * 60 * 60 * 1000;
+const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -50,7 +51,132 @@ export class Accounts {
         expires INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS account_sessions_expires ON account_sessions(expires);
+      CREATE TABLE IF NOT EXISTS invites (
+        id TEXT PRIMARY KEY NOT NULL,
+        digest BLOB NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        redeemed_at INTEGER,
+        revoked_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS invite_destinations (
+        invite_id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        PRIMARY KEY(invite_id, bot_id)
+      );
+      CREATE TABLE IF NOT EXISTS activity (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        actor_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        source TEXT NOT NULL,
+        action TEXT NOT NULL,
+        detail TEXT NOT NULL
+      );
     `);
+  }
+
+  // Preserve the actor's identity after their account is removed. Callers pass
+  // only explicit, non-secret metadata, never request bodies or credentials.
+  record(actor, action, detail = {}, source = 'portal') {
+    this.db.prepare('INSERT INTO activity(at,actor_id,username,source,action,detail) VALUES(?,?,?,?,?,?)')
+      .run(Date.now(),actor.id,actor.username,source,action,JSON.stringify(detail));
+  }
+
+  activity(before = null) {
+    if (before !== null && (!Number.isSafeInteger(before) || before < 1)) fail(400, 'Invalid activity cursor.');
+    const rows = this.db.prepare(`SELECT id,at,actor_id AS actorId,username,source,action,detail
+      FROM activity WHERE (? IS NULL OR id < ?) ORDER BY id DESC LIMIT 101`).all(before,before);
+    const more = rows.length > 100;
+    const events = rows.slice(0,100).map(row => ({...row,detail:JSON.parse(row.detail)}));
+    return {events,next:more ? events.at(-1).id : null};
+  }
+
+  validateDestinations(botIds) {
+    if (!Array.isArray(botIds) || !botIds.every(value => typeof value === 'string') ||
+        new Set(botIds).size !== botIds.length) fail(400, 'Choose a list of distinct destinations.');
+    const connected = this.db.prepare('SELECT 1 FROM bots WHERE id=? AND accountId IS NOT NULL');
+    if (botIds.some(id => !connected.get(id))) fail(400, 'Choose currently connected destinations.');
+  }
+
+  listInvites() {
+    const destinations = this.db.prepare(`SELECT i.bot_id FROM invite_destinations i JOIN bots b ON b.id=i.bot_id
+      WHERE i.invite_id=? AND b.accountId IS NOT NULL`);
+    return this.db.prepare(`SELECT id,created_at AS createdAt,expires_at AS expiresAt FROM invites
+      WHERE redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>? ORDER BY created_at DESC`).all(Date.now())
+      .map(row => ({...row,botIds:destinations.all(row.id).map(d=>d.bot_id)}));
+  }
+
+  createInvite(actor, botIds) {
+    if (!actor.admin || !this.db.prepare('SELECT 1 FROM accounts WHERE id=? AND admin=1').get(actor.id)) fail(403, 'Administrator access required.');
+    const id = randomUUID();
+    const token = randomBytes(32).toString('base64url');
+    const now = Date.now();
+    const expiresAt = now + inviteLifetime;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.validateDestinations(botIds);
+      this.db.prepare('INSERT INTO invites(id,digest,created_at,expires_at) VALUES(?,?,?,?)').run(id,digest(token),now,expiresAt);
+      const add = this.db.prepare('INSERT INTO invite_destinations(invite_id,bot_id) VALUES(?,?)');
+      for (const botId of botIds) add.run(id,botId);
+      this.record(actor,'invite.created',{inviteId:id,botIds});
+      this.db.exec('COMMIT');
+      return {id,token,expiresAt};
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  revokeInvite(actor, id) {
+    if (!actor.admin || !this.db.prepare('SELECT 1 FROM accounts WHERE id=? AND admin=1').get(actor.id)) fail(403, 'Administrator access required.');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const now = Date.now();
+      if (!this.db.prepare(`UPDATE invites SET revoked_at=? WHERE id=? AND revoked_at IS NULL
+        AND redeemed_at IS NULL AND expires_at>?`).run(now,id,now).changes) fail(404, 'Active invitation not found.');
+      this.record(actor,'invite.revoked',{inviteId:id});
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async redeemInvite(token, username, password) {
+    const unavailable = () => fail(410, 'This invitation is invalid, expired, revoked or already used. Ask the owner for a new link.');
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) unavailable();
+    const find = this.db.prepare(`SELECT id FROM invites WHERE digest=? AND redeemed_at IS NULL
+      AND revoked_at IS NULL AND expires_at>?`);
+    const tokenDigest = digest(token);
+    if (!find.get(tokenDigest,Date.now())) unavailable();
+    if (!validUsername(username)) fail(400, 'Use 3–32 letters (A–Z), numbers, underscores, dots or hyphens for the username.');
+    if (!validPassword(password)) fail(400, 'Use 10–256 characters for the password.');
+    const salt = randomBytes(16);
+    const hash = await hashPassword(password,salt);
+    // Recheck after hashing, then consume and create the member in one write.
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const now = Date.now();
+      const invite = find.get(tokenDigest,now);
+      if (!invite) unavailable();
+      const row = this.db.prepare(`INSERT INTO accounts(id,username,admin,salt,password_hash)
+        VALUES(?,?,0,?,?) ON CONFLICT(username) DO NOTHING RETURNING id,username,admin`)
+        .get(randomUUID(),username,salt,hash);
+      if (!row) fail(409, 'That username is already in use.');
+      const botIds = this.db.prepare(`SELECT i.bot_id FROM invite_destinations i JOIN bots b ON b.id=i.bot_id
+        WHERE i.invite_id=? AND b.accountId IS NOT NULL`).all(invite.id).map(d=>d.bot_id);
+      this.replaceDestinations(row.id,botIds);
+      this.db.prepare('UPDATE invites SET redeemed_at=? WHERE id=?').run(now,invite.id);
+      const user = profile(row);
+      const session = this.newSession(user.id);
+      this.record(user,'invite.accepted',{inviteId:invite.id,botIds});
+      this.db.exec('COMMIT');
+      return {user,session};
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   count() {
@@ -95,8 +221,7 @@ export class Accounts {
     const member = this.db.prepare('SELECT admin FROM accounts WHERE id=?').get(id);
     if (!member) fail(404, 'Member not found.');
     if (member.admin) fail(403, 'The owner always has access to all destinations.');
-    if (!Array.isArray(botIds) || !botIds.every(value => typeof value === 'string') ||
-        new Set(botIds).size !== botIds.length) fail(400, 'Choose a list of distinct destinations.');
+    this.validateDestinations(botIds);
     this.db.prepare('DELETE FROM member_destinations WHERE memberId=?').run(id);
     const add = this.db.prepare(`INSERT INTO member_destinations (memberId,botId)
       SELECT ?,id FROM bots WHERE id=? AND accountId IS NOT NULL`);
@@ -115,15 +240,19 @@ export class Accounts {
     const hash = await hashPassword(password, account?.salt ?? Buffer.alloc(16));
     if (!account || !timingSafeEqual(hash, account.password_hash)) fail(401, invalid);
 
+    return { user: profile(account), session: this.newSession(account.id) };
+  }
+
+  newSession(userId) {
     const session = randomBytes(32).toString('base64url');
     const now = Date.now();
     this.db.prepare('DELETE FROM account_sessions WHERE expires <= ?').run(now);
     const result = this.db.prepare(`
       INSERT INTO account_sessions (digest, user_id, expires)
       SELECT ?, id, ? FROM accounts WHERE id = ?
-    `).run(digest(session), now + sessionLifetime, account.id);
-    if (!result.changes) fail(401, invalid);
-    return { user: profile(account), session };
+    `).run(digest(session), now + sessionLifetime, userId);
+    if (!result.changes) fail(401, 'Incorrect username or password.');
+    return session;
   }
 
   session(token) {

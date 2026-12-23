@@ -15,7 +15,7 @@ function preview(input) {
   let url
   try { url = new URL(input.url) } catch { fail(400, 'Paste a link to a post on X.') }
   const match = url.pathname.match(/^\/(\w{1,15}|i\/web)\/status\/(\d{1,22})(?:\/|$)/)
-  if (!/^https?:$/.test(url.protocol) || !/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.hostname) || !match) {
+  if (!/^https?:$/.test(url.protocol) || (!/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.hostname) && url.hostname !== 'fxtwitter.com') || !match) {
     fail(400, 'Use an X post URL like https://x.com/name/status/123.')
   }
   const clean = (str, max) => typeof str === 'string' ? str.trim().slice(0, max) : ''
@@ -29,7 +29,7 @@ function preview(input) {
   const fallback = typeof input.handle === 'string' && /^\w{1,15}$/.test(input.handle) ? input.handle : ''
   const handle = ['i', 'i/web'].includes(match[1]) ? fallback : match[1]
   return {
-    url: 'https://x.com/' + match[1] + '/status/' + match[2],
+    url: 'https://' + (url.hostname === 'fxtwitter.com' ? 'fxtwitter.com/' : 'x.com/') + match[1] + '/status/' + match[2],
     authorName: clean(input.authorName, 120), handle, text: clean(input.text, 26000),
     imageUrl: media(input.imageUrl), avatarUrl: media(input.avatarUrl),
   }

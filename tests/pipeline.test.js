@@ -219,3 +219,14 @@ test('connecting the same Telegram chat twice by name and number is rejected', a
   assert.equal(queue.bots()[0].target, telegram.target)
   await assert.rejects(queue.connect(telegram), {status:409})
 })
+test('FXTwitter URLs survive capture and delivery and deduplicate against X', async t => {
+  const { queue, add, get, at, send } = await fixture(t);
+  const { post } = add({ url: 'https://fxtwitter.com/ada/status/456?foo=bar', text: 'A view' });
+  assert.equal(get(post.id).url, 'https://fxtwitter.com/ada/status/456');
+  assert.throws(() => add({ url: 'https://x.com/ada/status/456' }), { status: 409 });
+  assert.throws(() => add({ url: 'https://fxtwitter.com.evil/ada/status/789' }), { status: 400 });
+  at(start + 24 * 60 * minute);
+  await queue.tick();
+  assert.equal(send.mock.callCount(), 2);
+  for (const call of send.mock.calls) assert.equal(call.arguments[1].url, 'https://fxtwitter.com/ada/status/456');
+});

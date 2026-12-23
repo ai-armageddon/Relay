@@ -239,6 +239,17 @@ label.search input[type=search] { margin:0; font-weight:400; padding:9px 10px 9p
 .setting-item small { margin-top:3px }
 .setting-item .icon,.setting-item .actions { margin-left:auto; flex-shrink:0 }
 .setting-item .logo { color:var(--brand); background:var(--bg); border-radius:11px; display:grid; place-items:center; width:40px; height:40px; flex-shrink:0 }
+.team-heading { flex-wrap:wrap; gap:12px }
+.team-buttons { gap:8px; flex-wrap:wrap }
+.pending-invites { margin-top:24px }
+.pending-invites h3 { font-size:14px; margin:0 }
+.pending-invites .team-info { flex:1; min-width:0 }
+.activity-list { list-style:none; padding:0; margin:14px 0 }
+.activity-list li { border-top:1px solid var(--faint); padding:12px 0; font-size:14px; overflow-wrap:anywhere }
+.activity-head { gap:8px; flex-wrap:wrap; margin-bottom:4px }
+.activity-head time { color:var(--muted); font-size:12px }
+.activity-list small { margin-top:4px; display:block }
+.auth a.small-link { display:inline-flex; margin-top:18px }
 .auth,.loading { width:min(424px,calc(100% - 32px)); margin:0 auto; padding:clamp(44px,14vh,170px) 0 }
 .auth .wordmark,.loading .wordmark { justify-content:center; margin-bottom:30px }
 .auth section { padding:32px; box-shadow:0 6px 30px #00000005,var(--shadow) }
