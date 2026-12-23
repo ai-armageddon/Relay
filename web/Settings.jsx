@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import { Check, ChevronRight, Copy, History, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
 import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
+import { ScheduleSettings, windowLabel } from './Daily'
 import { SendNowDialog } from './Board'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
@@ -55,11 +56,11 @@ export function Settings() {
   return <div className="narrow settings">
     <div className="title-row"><h1>Settings</h1></div>
     <section>
-      <div className="between row"><h2><Timer size={20}/>Post buffer</h2>
-        {admin ? <button onClick={() => show('buffer')} className="button">{interval(data.buffer)}<ChevronRight size={15}/></button>
-          : <b>{interval(data.buffer)}</b>}
+      <div className="between row schedule-heading"><h2><Timer size={20}/>Automatic schedule</h2>
+        {admin ? <button onClick={() => show('buffer')} className="button">{data.daily ? 'Spread over day' : interval(data.buffer)+' buffer'}<ChevronRight size={15}/></button>
+          : <b>{data.daily ? 'Spread over day' : interval(data.buffer)+' buffer'}</b>}
       </div>
-      <p>Time between automatic posts. Posts with a custom date and time keep their schedule.</p>
+      <p>{data.daily ? windowLabel(data.daily) : 'Set a fixed buffer or spread posts over the day.'} Custom times stay fixed.</p>
     </section>
     <section>
       <div className="between row"><h2><Radio size={20}/>Destinations</h2>
@@ -238,6 +239,7 @@ function Schedule({ post }) {
         <button type="button" aria-pressed={mode==='manual'} onClick={() => setMode('manual')}>Custom time</button>
       </div>
       {mode==='manual' ? <label>Date and time<input type="datetime-local" required value={time} min={localInput(Date.now())} onChange={e=>setTime(e.target.value)}/><small>{Intl.DateTimeFormat().resolvedOptions().timeZone} · Overrides automatic spacing</small></label>
+        : data.daily ? <p>Spread across the remaining daily window. {windowLabel(data.daily)}</p>
         : <p>Use the next open slot with a {interval(data.buffer)} buffer.</p>}
       {data.bots.length ? <fieldset><legend>Destinations</legend>
         <Targets active={active} deliveries={post.deliveries} onToggle={id => setIds(flip(active,id))}/>
@@ -600,13 +602,7 @@ export function Modals() {
     case 'preview': return <Dialog title="Post preview"><Details post={modal.post}/></Dialog>
     case 'user': return data.user.admin && !modal.member?.admin && <MemberAccess member={modal.member}/>
     case 'invite': return data.user.admin && <MemberAccess invite/>
-    case 'buffer': return data.user.admin && <Dialog title="Post buffer">
-      <form onSubmit={e => {e.preventDefault(); submit('/settings','PATCH',{buffer:Number(e.target.buffer.value)},'Post buffer updated')}}>
-        <label>Minutes between posts<input type="number" required name="buffer" min="1" max="10080" defaultValue={data.buffer}/></label>
-        <p>Automatic times will update. Posts with a custom time will keep their schedule.</p>
-        <Footer label="Save buffer"/>
-      </form>
-    </Dialog>
+    case 'buffer': return data.user.admin && <ScheduleSettings spread={modal.spread}/>
     case 'help': return <Dialog title="On hold"><p>Drag a post here to remove its schedule. Turning off its last destination also puts it on hold.</p><p>It stays here until you choose Schedule or drag it back to Scheduled. Changing its destinations alone won’t release it.</p></Dialog>
     case 'demo': return <Dialog title="Local demo"><p>This workspace includes sample posts. Deliveries are simulated and everything resets when you restart the server.</p><p>Start the server with <code>npm start</code> for a persistent portal with real bot connections.</p></Dialog>
     case 'confirm': return <Dialog title={modal.title}><form onSubmit={e=>{e.preventDefault();submit(modal.path,'DELETE',{},'Changes saved')}}><p>{modal.message}</p><Footer label={modal.label} danger/></form></Dialog>

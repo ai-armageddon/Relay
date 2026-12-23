@@ -40,7 +40,7 @@ Normal local mode enables delivery by default. To run alongside the demo on a fr
 On first start, normal local mode automatically creates a database, an encryption key and a private setup code under `data/` (or `DATA_DIR` if set). This happens even with delivery disabled. The `RELAY_INITIALIZE` flag only controls initialization in production.
 
 1. Use the one-time code in the private `data/setup-code` file to complete the first-run screen. The terminal reports the file's location. Relay removes the file after administrator setup. Keep the code private.
-2. In **Settings → Team → Invite member**, select the destinations the recipient may manage and create a single-use link (expires in seven days). Share it privately; they choose their username and password. Usernames use 3–32 letters, digits, underscores, hyphens or dots; passwords must be 10–256 characters. The owner controls bots, memberships, pause and buffer, can revoke unused invitations, and can change grants with **Edit access**. Members see only their permitted routes. **Team activity** shows the owner the actions performed by each account.
+2. In **Settings → Team → Invite member**, select the destinations the recipient may manage and create a single-use link (expires in seven days). Share it privately; they choose their username and password. Usernames use 3–32 letters, digits, underscores, hyphens or dots; passwords must be 10–256 characters. The owner controls bots, memberships, pause and scheduling, can revoke unused invitations, and can change grants with **Edit access**. Members see only their permitted routes. **Team activity** shows the owner the actions performed by each account.
 3. In **Settings → Destinations**, choose **Connect bot**. Connect additional accounts or add channels, chats and topics under a saved account. New posts default to your permitted destinations. A post without destinations starts on hold.
 4. Each person pairs their own extension using the steps below. Removing a member invalidates their sessions and key. Their saved posts remain in the workspace.
 
@@ -64,6 +64,17 @@ The portal checks bot identity and destination visibility before saving. It send
 ## Schedule and delivery
 
 See [routing and immediate delivery](docs/routing.md) for Telegram topic links, account edits, **Send now** and owner-only manual mode.
+
+### Spread posts over the day
+
+As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can also open **Settings → Automatic schedule**. Pick a start and end time on the same day and confirm the time zone. **Save schedule** applies the window to automatic posts already in the queue and to future captures from the portal or Chrome.
+
+- Relay spaces automatic posts from the first available minute through the end of the window. A single post uses the first open slot. New captures, undo, holds and removals redistribute the remaining automatic slots. Scheduled posts keep their order. Custom times reserve their minute and held posts stay on hold.
+- Each minute can hold one automatic post. After closing, or if the window fills up, Relay uses the next day. The window follows the saved time zone across daylight saving changes. Custom times and **Send now** can fall outside the window.
+- Select a timeline mark or use the arrow keys to see the exact time and preview a post. When the queue spans several days, use the day arrows. The timeline uses the saved time zone. Cards use your browser’s local time. Each column shows 25 cards at first, with the rest available on demand.
+- **Edit schedule → Post buffer** restores fixed spacing. The previous buffer is saved while the daily schedule is active.
+
+### Fixed spacing and delivery
 
 - New workspaces start with a 5-minute buffer. Existing workspaces keep their saved value. You can set the buffer to 1–10,080 minutes. The first automatic post can go out at the next available minute after the undo period. Changing the buffer recalculates automatic slots. Click the date on a card to set an exact local date and time. Fixed times take priority over the buffer, so two explicitly chosen times can be close together. Every browser displays dates in its own timezone.
 - Colored destination buttons are enabled. Select just one for single-destination delivery. Switching off the last one moves the post to **On hold**. Drag a post there to keep the existing destination choices while clearing its time. On mobile or with a keyboard, use **Post options → Move to On hold**. Held posts stay there until scheduled, even when you change their destinations.

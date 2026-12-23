@@ -1,6 +1,7 @@
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { checkBot, sendPost } from './bots.js'
 import { Accounts } from './accounts.js'
+import { parseDaily, spreadTimes } from './daily.js'
 import { Destinations } from './destinations.js'
 
 export function fail(status, message) {
@@ -73,6 +74,9 @@ export class Pipeline {
       );
     `)
     this.atomic(() => {
+      if (!db.prepare('PRAGMA table_info(settings)').all().some(column => column.name === 'daily')) {
+        db.exec('ALTER TABLE settings ADD COLUMN daily TEXT')
+      }
       this.destinations.migrate()
       // Legacy rows only identify the original submitter. No implicit grants.
       if (!db.prepare("PRAGMA table_info(deliveries)").all().some(column => column.name === 'authorizedBy')) {
@@ -122,20 +126,25 @@ export class Pipeline {
   }
 
   config() {
-    const { buffer, paused, lastRun } = this.db.prepare('SELECT * FROM settings').get()
-    return { buffer, paused: !!paused, lastRun, deliveryEnabled:this.deliveryEnabled, manualOnly:this.manualOnly }
+    const { buffer, paused, lastRun, daily } = this.db.prepare('SELECT * FROM settings').get()
+    return { buffer, paused: !!paused, lastRun, daily: JSON.parse(daily), deliveryEnabled:this.deliveryEnabled, manualOnly:this.manualOnly }
   }
 
-  settings({ buffer, paused }) {
+  settings({ buffer, paused, daily }) {
     const current = this.config()
+    const window = daily === undefined ? current.daily : parseDaily(daily)
     if (buffer === undefined) buffer = current.buffer
     if (paused === undefined) paused = current.paused
     if (typeof paused !== 'boolean' || !Number.isInteger(buffer) || buffer < 1 || buffer > 10080) {
       fail(400, 'Choose a buffer between 1 and 10,080 minutes.')
     }
     this.atomic(() => {
-      this.db.prepare('UPDATE settings SET buffer=?,paused=?').run(buffer, +paused)
-      this.reschedule()
+      this.db.prepare('UPDATE settings SET buffer=?,paused=?,daily=?').run(buffer, +paused, window && JSON.stringify(window))
+      const changed = JSON.stringify(window) !== JSON.stringify(current.daily)
+      const missed = current.paused && !paused && this.db.prepare(
+        "SELECT 1 FROM posts WHERE state='queued' AND manual=0 AND scheduledAt<? LIMIT 1"
+      ).get(this.now())
+      if (!window || changed || missed) this.reschedule({resetBuffer:!!current.daily && !window})
     })
   }
 
@@ -172,10 +181,13 @@ export class Pipeline {
       WHERE (? IS NULL OR postId=?) AND status IN ('pending','failed') AND NOT EXISTS (
         SELECT 1 FROM permitted_deliveries p WHERE p.postId=deliveries.postId AND p.botId=deliveries.botId
       ) RETURNING postId`).all(postId,postId)
+    let changed = false
     for (const id of new Set(removed.map(row => row.postId))) {
       this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(id)
-      if (this.post(id).state !== 'sending') this.settleIfEmpty(id)
+      const {state} = this.post(id)
+      if (state !== 'sending' && this.settleIfEmpty(id) && state === 'queued') changed = true
     }
+    if (changed && this.config().daily) this.reschedule()
   }
 
   settleIfEmpty(id) {
@@ -199,11 +211,13 @@ export class Pipeline {
   }
 
   // Fixed times take priority. Fit automatic items into the gaps, preserving their order.
-  reschedule({preserveExisting = false, sentTo} = {}) {
-    const { buffer, lastRun } = this.config()
+  reschedule({member, sentTo, resetBuffer = false} = {}) {
+    const config = this.config()
+    const { buffer, lastRun, daily } = config
     const gap = buffer * minute
-    const queue = this.db.prepare("SELECT * FROM posts WHERE state='queued' ORDER BY scheduledAt IS NULL, scheduledAt, rowid").all()
-    // A member's change must not rewrite any other post's schedule.
+    const queue = this.db.prepare("SELECT id,creator,manual,scheduledAt,undoUntil FROM posts WHERE state='queued' ORDER BY scheduledAt IS NULL, scheduledAt, rowid").all()
+    // Only the owner's changes may move other people's posts. A member
+    // can redistribute their own fully managed automatic posts in daily mode.
     const fixed = []
     const auto = []
     const routes = this.db.prepare('SELECT botId FROM deliveries WHERE postId=?')
@@ -211,14 +225,23 @@ export class Pipeline {
       // Member-triggered delivery drift can be corrected only on routes that
       // were actually sent. Keep other queues' reserved slots in place.
       const protectedTime = sentTo && routes.all(post.id).some(d => !sentTo.has(d.botId))
+      const preserveExisting = member && (!daily || post.creator !== member.id ||
+        routes.all(post.id).some(d => !member.ids.has(d.botId)))
       if (post.manual || ((preserveExisting || protectedTime) && post.scheduledAt !== null)) {
         fixed.push(post.scheduledAt)
       } else auto.push(post)
     }
     const update = this.db.prepare('UPDATE posts SET scheduledAt=? WHERE id=?')
+    if (daily) {
+      const times = spreadTimes(config,this.now(),auto,fixed)
+      auto.forEach((post,i) => {
+        if (post.scheduledAt !== times[i]) update.run(times[i],post.id)
+      })
+      return
+    }
     // Keep the exact gap after a tick, even if the timer ran a fraction of a second late.
-    let slot = Math.max(lastRun ? lastRun + gap : auto[0]?.scheduledAt || 0, this.now())
-    if (preserveExisting) {
+    let slot = Math.max(lastRun ? lastRun + gap : resetBuffer ? roundUp(this.now()) : auto[0]?.scheduledAt || 0, this.now())
+    if (member) {
       for (const p of queue) if (!p.manual && p.scheduledAt !== null) slot = Math.max(slot, p.scheduledAt + gap)
     }
     for (const post of auto) {
@@ -321,9 +344,12 @@ export class Pipeline {
   remove(id,userId) {
     const scope = this.scope(userId)
     this.atomic(() => {
-      if (!this.requireAccess(id,scope).canManage) fail(403, 'You cannot remove this post.')
+      const {post,canManage} = this.requireAccess(id,scope)
+      if (!canManage) fail(403, 'You cannot remove this post.')
       this.db.prepare('DELETE FROM posts WHERE id=?').run(id)
-      if (scope.admin) this.reschedule()
+      if (post.state === 'queued' && (scope.admin || this.config().daily)) {
+        this.reschedule({member:scope.admin ? null : scope})
+      }
     })
   }
 
@@ -373,7 +399,9 @@ export class Pipeline {
       this.db.prepare("UPDATE deliveries SET status='pending',error=NULL,authorizedBy=? WHERE postId=? AND status!='sent'").run(scope.id,id)
       this.db.prepare("UPDATE posts SET state='queued',scheduledAt=?,manual=? WHERE id=?").run(manual ? scheduledAt : null, +manual, id)
     } else if (mode !== undefined && mode !== 'hold') fail(400, 'Unknown scheduling option.')
-    this.reschedule({preserveExisting:!scope.admin})
+    if (!this.config().daily || mode === 'manual' || mode === 'auto' || (post.state === 'queued' && (empty || mode === 'hold'))) {
+      this.reschedule({member:scope.admin ? null : scope})
+    }
   }
 
   async tick() {
@@ -381,6 +409,12 @@ export class Pipeline {
     const now = this.now()
     const post = this.db.prepare(`SELECT * FROM posts WHERE state='queued' AND scheduledAt<=?
       AND undoUntil<=? ORDER BY scheduledAt, rowid LIMIT 1`).get(now, now)
+    // A sleeping or restarted worker can miss an entire window. Re-plan
+    // overdue automatic work instead of flushing the backlog after closing.
+    if (post && !post.manual && now >= post.scheduledAt + minute && this.config().daily) {
+      this.atomic(() => this.reschedule())
+      return
+    }
     if (post) await this.#deliver(post)
   }
 
@@ -459,7 +493,9 @@ export class Pipeline {
         // post or wake an overdue backlog.
         if (!requestedBy && attempted.size) {
           this.db.prepare('UPDATE settings SET lastRun=?').run(now)
-          this.reschedule({sentTo:memberJob ? attempted : undefined})
+          // Daily slots already account for this send. Keep the promised
+          // times stable until a queue change or a missed slot requires a reflow.
+          if (!this.config().daily) this.reschedule({sentTo:memberJob ? attempted : undefined})
         }
       })
       return confirmed

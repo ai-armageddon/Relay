@@ -17,7 +17,7 @@
     "verify:release": "node scripts/verify-repost.js --origin",
     "release:repost": "node scripts/release-repost.js",
     "test": "node --test tests/*.test.js tests/extension/*.test.js",
-    "test:offline": "node --test tests/accounts.test.js tests/invites.test.js tests/bots.test.js tests/extension/*.test.js tests/onboarding.test.js tests/permissions.test.js tests/pipeline.test.js tests/production.test.js tests/release.test.js tests/send-now.test.js tests/telegram-topics.test.js tests/destinations.test.js"
+    "test:offline": "node --test tests/accounts.test.js tests/invites.test.js tests/bots.test.js tests/extension/*.test.js tests/onboarding.test.js tests/permissions.test.js tests/pipeline.test.js tests/daily.test.js tests/production.test.js tests/release.test.js tests/send-now.test.js tests/telegram-topics.test.js tests/destinations.test.js"
   },
   "devDependencies": {
     "@fontsource-variable/geist": "5.3.1",

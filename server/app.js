@@ -101,8 +101,8 @@ export async function createApp(db, options) {
       if (!user) return info
       const scope = queue.scope(user.id)
       const bots = queue.bots().filter(bot => scope.ids.has(bot.id))
-      const {buffer,paused,deliveryEnabled,manualOnly} = queue.config()
-      return { ...info, buffer, paused, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
+      const {buffer,paused,daily,deliveryEnabled,manualOnly} = queue.config()
+      return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
         ...(user.admin && {invites:accounts.listInvites(),activity:accounts.activity()}),
         posts: queue.list(scope),
@@ -162,8 +162,8 @@ export async function createApp(db, options) {
     } else if (path === '/api/settings' && method === 'PATCH') {
       if (!user.admin) fail(403, 'Only the owner can change pipeline settings.')
       queue.settings(body)
-      const {buffer,paused} = queue.config()
-      record('settings.updated',{buffer,paused})
+      const {buffer,paused,daily} = queue.config()
+      record('settings.updated',{buffer,paused,daily})
     } else if (/^\/api\/posts\/[a-f0-9-]+$/.test(path) && ['PATCH','DELETE'].includes(method)) {
       const id = path.split('/').pop()
       if (method === 'DELETE') {

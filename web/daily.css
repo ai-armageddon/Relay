@@ -1,0 +1,54 @@
+.schedule .section-head,.schedule-heading,.day-header,.day-heading { flex-wrap:wrap }
+.schedule-actions { gap:12px }
+.schedule-actions .spread-action { color:#bc401e; background:#fff0e9; margin-right:0; padding:5px 10px }
+.schedule-actions .spread-action:hover { background:#ffe4d8 }
+.window-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px }
+.window-fields input { appearance:none; min-height:44px }
+.schedule-choice button { height:auto; min-height:38px; padding:6px 4px }
+.dialog-inner select { display:block; margin-top:7px; padding:10px; width:100%; min-width:0; border-radius:9px; background:white; font:inherit; font-weight:430; border:1px solid #dcdedc; color:inherit }
+.daily-timeline { margin:0 0 26px; padding:17px 23px 14px; background:#fff; border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow); font-variant-numeric:tabular-nums }
+.day-heading { gap:6px 16px }
+.day-heading svg { color:var(--accent) }
+.day-header button { font-size:13px }
+.day-date,.daily-timeline>p { margin-top:13px; font-size:13px; gap:10px; flex-wrap:wrap }
+.day-date button { height:24px; width:24px; background:#f6f6f5 }
+.daily-timeline .icon:disabled { opacity:.35 }
+.day-track { height:34px; position:relative; cursor:pointer; touch-action:pan-y; margin:3px 5px 0; border-radius:6px }
+.day-track svg { width:100%; height:100%; display:block; overflow:visible }
+.day-track .day-cursor { position:absolute; width:14px; height:14px; background:var(--accent); border:2px solid white; box-shadow:0 0 0 4px #ff57232b; top:50%; transform:translate(-50%,-50%); border-radius:50% }
+.day-axis { position:relative; margin:0 5px; height:18px; font-size:12px; color:#62666a }
+.day-axis span { position:absolute; white-space:nowrap; transform:translateX(-50%) }
+.day-axis span:first-child { transform:translateX(-5px) }
+.day-axis span:last-child { transform:translateX(calc(5px - 100%)) }
+.day-detail { border-top:1px solid #eee; margin-top:14px; padding-top:11px; justify-content:space-between; gap:10px }
+.day-arrows { flex:none; gap:4px }
+.day-preview { min-width:0; font-size:13px; gap:9px; padding:4px 7px; margin-left:-7px; border-radius:8px; justify-content:flex-start }
+.day-preview:hover { background:#faf8f5 }
+.day-preview time { color:#bf3c17; font-weight:640; flex:none; margin-right:5px }
+.day-preview .avatar { height:24px; width:24px; font-size:12px }
+.day-preview span:not(.avatar),.day-preview b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.day-preview b { flex:0 0 auto; max-width:36% }
+.day-preview span:not(.avatar),.day-preview svg { color:#707478 }
+@media(max-width:850px) {
+  .day-axis .minor { display:none }
+}
+@media(max-width:600px) {
+  .schedule-actions { gap:9px }
+  .schedule-actions .buffer:first-child { margin-left:-6px }
+  .schedule .section-head { row-gap:6px }
+  .daily-timeline { padding:15px 16px 10px }
+  .day-header .day-heading { display:contents }
+  .day-heading small { order:3; width:100%; overflow-wrap:anywhere }
+  .day-header { row-gap:5px }
+  .day-date { gap:7px }
+  .day-preview span:not(.avatar),.day-preview svg { display:none }
+  .day-preview b { flex:1; max-width:none }
+  .day-preview { gap:7px; padding-right:0 }
+  .day-preview time { margin:0 }
+  .day-arrows { gap:0; margin-right:-6px }
+  .day-detail { gap:4px }
+  .schedule-choice button { font-size:12.5px }
+}
+@media(max-width:380px) {
+  .schedule-choice svg,.day-preview .avatar { display:none }
+}

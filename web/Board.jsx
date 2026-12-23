@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, History, Inbox, Pause, Play, Plus, Timer, Trash2, Eye, Check, RotateCw, Search, Pin, Send } from 'lucide-react'
+import { DailyTimeline } from './Daily'
+import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, History, Inbox, Pause, Play, Plus, Timer, Trash2, Eye, Check, RotateCw, Search, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, Dialog, Menu, Picture, Targets, TimeButton, flip, selected, usePortal, isSample, when, interval, brand, destinationLabel } from './shared'
 
 function deliveryBlock(data) {
@@ -147,6 +148,17 @@ function DropArt() {
   </svg>
 }
 
+// Keep the full queue on the timeline without mounting every card and image.
+function Cards({posts,render}) {
+  const [limit,setLimit] = useState(25)
+  return <>
+    {posts.slice(0,limit).map(render)}
+    {posts.length>limit && <button className="button" onClick={()=>setLimit(limit+25)}>
+      Show {Math.min(25,posts.length-limit)} more · {posts.length-limit} remaining
+    </button>}
+  </>
+}
+
 export function Board() {
   const { data, show, change, edit } = usePortal()
   const [drag,setDrag] = useState(null)
@@ -194,16 +206,19 @@ export function Board() {
     {blocked ? <div className="notice" id="delivery-block"><CircleAlert size={17}/>{blocked} Scheduled delivery and Send now are unavailable.</div>
       : data.manualOnly && <div className="notice"><CircleAlert size={17}/>Automatic delivery is off. Only the owner can send a queued post now.</div>}
     {!data.bots.length && <div className="notice"><CircleAlert size={17}/>{data.user.admin ? 'No bots connected. New posts will be saved on hold.' : 'No destinations assigned. Your posts stay on hold until you can schedule them.'} <a href="#settings">Settings</a></div>}
+    {data.daily && <DailyTimeline scheduled={scheduled}/>}
     <div className="board">
       <section {...zone('schedule')}>
-        {failed.length > 0 && <div className="stack issues"><h2><CircleAlert size={18}/>Needs attention <span className="count">{failed.length}</span></h2>{failed.map(card)}</div>}
+        {failed.length > 0 && <div className="stack issues"><h2><CircleAlert size={18}/>Needs attention <span className="count">{failed.length}</span></h2><Cards posts={failed} render={card}/></div>}
         <div className="section-head">
           <h2><Clock3 size={19}/>Scheduled <span className="count">{scheduled.length}</span></h2>
-          {data.user.admin ? <button className="buffer" onClick={() => show('buffer')}><Timer size={15}/>{interval(data.buffer)} buffer<ChevronDown size={14}/></button>
-            : <small>{interval(data.buffer)} buffer</small>}
+          {!data.daily && (data.user.admin ? <div className="row schedule-actions">
+            <button className="buffer" onClick={() => show('buffer')}><Timer size={15}/>{interval(data.buffer)} buffer<ChevronDown size={14}/></button>
+            <button className="buffer spread-action" onClick={() => show('buffer',{spread:true})}><Sun size={15}/>Spread over day</button>
+          </div> : <small>{interval(data.buffer)} buffer</small>)}
         </div>
         <div className="stack">
-          {scheduled.map(card)}
+          <Cards posts={scheduled} render={card}/>
           {!scheduled.length && <div className="empty"><CalendarClock/><h3>No posts scheduled</h3><p>Add a post from X or drag a held post here.</p><button className="button" onClick={() => show('add')}><Plus size={16}/>Add post</button></div>}
         </div>
       </section>
@@ -213,7 +228,7 @@ export function Board() {
           <button className="icon help" title="How On hold works" onClick={() => show('help')}><CircleHelp size={17}/></button>
         </div>
         <div className="stack">
-          {held.map(card)}
+          <Cards posts={held} render={card}/>
           <div className="dropbox"><DropArt/><b>Drag posts here to hold</b><p>They’ll stay here until you schedule them.</p></div>
         </div>
       </section>
