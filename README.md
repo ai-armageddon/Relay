@@ -1,5 +1,9 @@
 # Relay
 
+<img src="extension/relay.png" alt="Relay logo" width="96">
+
+**Capture X posts and queue them for Discord and Telegram.**
+
 Relay is a Chrome extension and a self-hosted queue for sharing X posts to Discord and Telegram. One Node process serves the portal and delivers scheduled messages. Chrome can be closed after a post is saved.
 
 See the [setup guide](docs/setup.md) for Docker Compose, portable releases, bot accounts and Telegram topics. The [access guide](docs/access.md) covers member permissions and upgrading an existing workspace.

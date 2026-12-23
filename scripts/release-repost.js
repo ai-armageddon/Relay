@@ -19,7 +19,7 @@ await build({
   build:{outDir:dist, emptyOutDir:false, sourcemap:false}
 })
 copyFileSync('web/public/relay.svg',resolve(dist,'relay.svg'))
-copyFileSync('web/public/relay-share.png',resolve(dist,'relay-share.png'))
+copyFileSync('web/public/relay-share-82b62e996df81fdc.webp',resolve(dist,'relay-share-82b62e996df81fdc.webp'))
 copyFileSync('web/public/third-party-notices.txt',resolve(dist,'third-party-notices.txt'))
 packageExtension(resolve(dist,'relay-extension.zip'), origin)
 for (const name of ['accounts','app','bots','destinations','pipeline','runtime','start']) {
@@ -32,7 +32,7 @@ const manifest = {
 writeFileSync(resolve(stage,'package.json'), JSON.stringify(manifest,null,2)+'\n')
 // Only the staged server, static assets and runtime manifest go to the host.
 const entries = readdirSync(stage,{recursive:true})
-if (entries.some(p=>!(/^(server|dist|dist\/assets|package\.json|server\/\w+\.js|dist\/(index\.html|third-party-notices\.txt|relay\.svg|relay-share\.png|relay-extension\.zip|assets\/[\w-]+\.(css|js|woff2)))$/.test(p)))) {
+if (entries.some(p=>!(/^(server|dist|dist\/assets|package\.json|server\/\w+\.js|dist\/(index\.html|third-party-notices\.txt|relay\.svg|relay-share-82b62e996df81fdc\.webp|relay-extension\.zip|assets\/[\w-]+\.(css|js|woff2)))$/.test(p)))) {
   throw new Error('Unexpected file in release')
 }
 const output = resolve(out,filename)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -59,7 +60,7 @@ test('the packaged extension pins the requested HTTPS origin and leaves generic 
   }
 })
 
-test('Relay has complete static social metadata and an accessible share PNG', () => {
+test('Relay has complete static social metadata and an accessible lossless share WebP', () => {
   const head = readFileSync('web/index.html','utf8').split('</head>')[0]
   const origin = 'https://repost.agentcmd.cloud'
   const tags = new Map()
@@ -76,19 +77,24 @@ test('Relay has complete static social metadata and an accessible share PNG', ()
   assert.equal(tags.get('og:url'),origin+'/')
   assert.ok(tags.get('og:title')?.includes('Relay'))
   assert.equal(tags.get('og:description'),tags.get('description'))
-  assert.equal(tags.get('og:image'),origin+'/relay-share.png')
-  assert.equal(tags.get('og:image:type'),'image/png')
+  assert.equal(tags.get('og:image'),origin+'/relay-share-82b62e996df81fdc.webp')
+  assert.equal(tags.get('og:image:type'),'image/webp')
   assert.equal(tags.get('twitter:card'),'summary_large_image')
   for (const name of ['title','description','image','image:alt']) {
     assert.equal(tags.get('twitter:'+name),tags.get('og:'+name))
   }
   assert.match(tags.get('og:image:alt'),/Relay paper-plane logo.*Discord and Telegram/)
-  const png=readFileSync('web/public/relay-share.png')
-  assert.deepEqual(png.subarray(0,8),Buffer.from('89504e470d0a1a0a','hex'))
-  assert.equal(png.subarray(12,16).toString(),'IHDR')
-  assert.equal(png.readUInt32BE(16),1200)
-  assert.equal(png.readUInt32BE(20),630)
-  assert.equal(Number(tags.get('og:image:width')),png.readUInt32BE(16))
-  assert.equal(Number(tags.get('og:image:height')),png.readUInt32BE(20))
-  assert.ok(png.length < 5_000_000)
+  const image=readFileSync('web/public/relay-share-82b62e996df81fdc.webp')
+  assert.equal(image.subarray(0,4).toString(),'RIFF')
+  assert.equal(image.subarray(8,12).toString(),'WEBP')
+  assert.equal(image.subarray(12,16).toString(),'VP8L')
+  assert.equal(image[20],0x2f)
+  const dimensions=image.readUInt32LE(21)
+  const width=(dimensions & 0x3fff)+1, height=((dimensions >>> 14) & 0x3fff)+1
+  assert.equal(width,1200)
+  assert.equal(height,630)
+  assert.equal(Number(tags.get('og:image:width')),width)
+  assert.equal(Number(tags.get('og:image:height')),height)
+  assert.equal('relay-share-'+createHash('sha256').update(image).digest('hex').slice(0,16)+'.webp','relay-share-82b62e996df81fdc.webp')
+  assert.ok(image.length < 5_000_000)
 })
