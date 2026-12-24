@@ -573,7 +573,7 @@ function KeyDialog() {
       <input readOnly value={key} aria-label="Extension key" onFocus={e=>e.target.select()}/>
       <div className="row between"><button className="button" onClick={copy}>{status === 'Copied' ? <Check size={16}/> : <Copy size={16}/>}{status || 'Copy key'}</button><button className="button primary" onClick={close}>Done</button></div>
     </> : <>
-      <p>{data.hasKey ? 'Your current key will stop working as soon as the new one is created. ' : ''}This key lets Chrome add posts and undo recent additions. New posts use your current destinations or stay on hold if you have none.</p>
+      <p>{data.hasKey ? 'Your current key will stop working as soon as the new one is created. ' : ''}This key lets Chrome add posts, check which of your posts are in the pipeline and remove your pending posts. New posts use your current destinations or stay on hold if you have none.</p>
       <button className="button primary" disabled={busy} onClick={create}>{data.hasKey ? 'Replace key' : 'Generate key'}</button>
     </>}
   </Dialog>

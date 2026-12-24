@@ -3,7 +3,7 @@
   "minimum_chrome_version": "102",
   "name": "Relay for X",
   "description": "Save posts from X to your self-hosted Relay pipeline for Discord and Telegram.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "icons": { "128": "relay.png" },
   "permissions": ["storage"],
   "optional_host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"],

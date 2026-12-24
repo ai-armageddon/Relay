@@ -48,6 +48,13 @@
   outline: 2px solid #ff6c43;
   outline-offset: 1px;
 }
+.relay-x-button[aria-pressed=true]::before { background: #14834f }
+.relay-x-button[aria-pressed=true] svg { stroke-width: 3 }
+.relay-x-button[aria-pressed=true]:is(:hover,:focus-visible)::before {
+  background: #096a40;
+  box-shadow: 0 0 0 3px #16a06636;
+}
+.relay-x-actions > .relay-x-button[aria-pressed=true]:focus-visible { outline-color: #14834f }
 .relay-x-actions > .relay-x-button:disabled { opacity: .65; cursor: progress }
 .relay-x-tooltip {
   position: fixed;

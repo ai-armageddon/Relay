@@ -92,3 +92,58 @@ test('FXTwitter preference defaults on and preserves the X link when disabled', 
   }
   assert.equal(post.url, 'https://x.com/person/status/42?foo=bar');
 });
+
+test('checkmarks match locally, share reads across rows, and follow the configured account', async t => {
+  config = { portal: 'https://relay.example.com', key: 'one' };
+  permitted = true;
+  const item = { id: 'post-1', statusId: '1900000000000000001', removable: true };
+  const unseen = { id: 'post-2', statusId: '2', removable: false };
+  const calls = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, config.portal + '/api/extension/saved');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.body, undefined);
+    assert.equal(options.credentials, 'omit');
+    return Response.json({ posts: options.headers.Authorization === 'Bearer one'
+      ? [{ ...item, text: 'not needed on X' }, unseen] : [] });
+  });
+  const lookup = { type: 'relay.saved', statusIds: [item.statusId, '3'] };
+  const [first, second] = await Promise.all([send(lookup), send({ ...lookup, statusIds: ['2'] })]);
+  assert.deepEqual(first, { posts: [item] });
+  assert.deepEqual(second, { posts: [unseen] });
+  assert.equal(calls.mock.callCount(), 1);
+  await send({ ...lookup, force: true });
+  config.key = 'two';
+  assert.deepEqual(await send(lookup), { posts: [] });
+  assert.equal(calls.mock.callCount(), 3);
+  permitted = false;
+  assert.equal((await send(lookup)).setup, true);
+});
+
+test('removing uses the exact saved pair, invalidates stale markers and never toggles on failure', async t => {
+  config = { portal: 'https://relay.example.com', key: 'remove-test' };
+  permitted = true;
+  const item = { id: 'post-3', statusId: '42', removable: true };
+  const lookup = { type: 'relay.saved', statusIds: ['42'] };
+  const remove = { type: 'relay.remove', ...item, targets: ['ignored'] };
+  let saved = true, changed = false;
+  const calls = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.method === 'GET') return Response.json({ posts: saved ? [item] : [] });
+    assert.equal(url, config.portal + '/api/extension/remove');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer remove-test');
+    assert.deepEqual(JSON.parse(options.body), { id: item.id, statusId: item.statusId });
+    if (changed) return Response.json({ error: 'Review the post.' }, { status: 409 });
+    saved = false;
+    return Response.json({});
+  });
+  for (const message of [{ ...remove, id: '../bad' }, { ...remove, statusId: 42 }, { ...lookup, statusIds: ['x'] }]) {
+    assert.ok((await send(message)).error);
+  }
+  assert.equal(calls.mock.callCount(), 0);
+  assert.deepEqual(await send(lookup), { posts: [item] });
+  assert.deepEqual(await send(remove), {});
+  assert.deepEqual(await send(lookup), { posts: [] });
+  changed = true;
+  assert.equal((await send(remove)).error, 'Review the post.');
+  assert.equal(calls.mock.callCount(), 4);
+});

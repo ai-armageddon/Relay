@@ -3,7 +3,11 @@
   const avatars = '[data-testid="Tweet-User-Avatar"], [data-testid^="UserAvatar-Container-"]';
   const pending = new Set();
   const buttons = new WeakMap();
-  const label = 'Add to pipeline';
+  const statusIds = new WeakMap();
+  const saved = new Map();
+  const undoToasts = new Map();
+  let revision = 0;
+  let refreshTimer;
   const nativeActions = ['reply','retweet','unretweet','like','unlike','bookmark','removeBookmark','unbookmark']
     .map(id => '[data-testid="' + id + '"]').join(',');
   const share = '[data-testid="share"],[data-testid="shareButton"],[aria-label="Share" i],[aria-label="Share post" i]';
@@ -28,12 +32,14 @@
     if (src?.startsWith('https://pbs.twimg.com/') && src.length <= 2048) return src;
   }
 
-  function capture(article) {
+  function permalink(article) {
     const link = own(article, '[data-testid="User-Name"] a[href*="/status/"] time')?.closest('a')
       || own(article, 'a[href*="/status/"] time')?.closest('a')
       || own(article, 'a[href*="/status/"]');
-    const match = link?.href.match(/^https:\/\/(?:(?:www|mobile)\.)?x\.com\/(\w{1,15}|i\/web)\/status\/(\d+)(?:[/?#]|$)/);
-    if (!match) throw new Error('Could not find the link to this post.');
+    return link?.href.match(/^https:\/\/(?:(?:www|mobile)\.)?x\.com\/(\w{1,15}|i\/web)\/status\/(\d{1,22})(?:[/?#]|$)/);
+  }
+
+  function capture(article, match) {
     const [, user, id] = match;
     const name = own(article, '[data-testid="User-Name"] a');
     const handle = user === 'i' || user === 'i/web'
@@ -76,6 +82,7 @@
     }
     stack.append(toast);
     setTimeout(() => toast.remove(), duration);
+    return toast;
   }
 
   async function send(message) {
@@ -96,30 +103,97 @@
     }
   }
 
-  async function save(article, button) {
-    let post;
+  function render(button) {
+    const statusId = statusIds.get(button);
+    const item = saved.get(statusId);
+    const label = !item ? 'Add to pipeline' : item.removable ? 'Remove from pipeline' : 'In pipeline · Review in Relay';
+    button.disabled = pending.has(statusId);
+    if (button.getAttribute('aria-label') === label) return;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(!!item));
+    button.querySelector('path').setAttribute('d', item ? 'M4 12.5 9.5 18 20 6.5' : 'M22 2 9 15M22 2l-7 20-6-7-7-6Z');
+    if (tipOwner === button) showTip(button);
+  }
+
+  function mounted() {
+    return Array.from(document.querySelectorAll('.relay-x-button')).filter(button => statusIds.has(button));
+  }
+
+  // Match only the mounted cards in the extension worker. No list of viewed
+  // tweets is uploaded to the portal. Ignore snapshots overtaken by a click.
+  async function refresh(force = false) {
+    if (document.hidden || pending.size) return;
+    const ids = [...new Set([...mounted().map(button => statusIds.get(button)).filter(Boolean), ...undoToasts.keys()])];
+    if (!ids.length) return;
+    const version = ++revision;
+    let result;
     try {
-      // Read on click because X may have recycled the article since injection.
-      post = capture(article);
-    } catch (error) {
-      notify(error.message);
-      return;
+      result = await chrome.runtime.sendMessage({ type: 'relay.saved', statusIds: ids, force });
+    } catch { return; }
+    if (version !== revision || (!result?.setup && !Array.isArray(result?.posts))) return;
+    saved.clear();
+    for (const item of result.posts || []) saved.set(item.statusId, item);
+    for (const [id, toast] of undoToasts) {
+      if (saved.get(id)?.id !== toast.id) toast.element.remove();
     }
-    if (pending.has(post.url)) return;
-    pending.add(post.url);
-    button.disabled = true;
+    mounted().forEach(render);
+  }
+
+  function scheduleRefresh() {
+    if (refreshTimer) return;
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      refresh();
+    }, 100);
+  }
+
+  async function change(statusId, message) {
+    if (pending.has(statusId)) return;
+    pending.add(statusId);
+    revision++;
+    mounted().forEach(render);
     try {
-      const saved = await send({ type: 'relay.capture', post });
-      if (!saved) return;
-      notify(saved.held ? 'Saved on hold' : 'Added to pipeline', 'Undo', async () => {
-        const undone = await send({ type: 'relay.undo', id: saved.id, undoToken: saved.undoToken });
-        if (undone) notify('Removed from pipeline', null, null, 2000);
-      });
+      const result = await send(message);
+      if (!result) return;
+      if (message.type === 'relay.capture') {
+        const { id, undoToken, held } = result;
+        saved.set(statusId, { id, removable: true });
+        const element = notify(held ? 'Saved on hold' : 'Added to pipeline', 'Undo', () => {
+          if (saved.get(statusId)?.id === id) change(statusId, { type: 'relay.undo', id, undoToken });
+        });
+        undoToasts.set(statusId, { id, element });
+        setTimeout(() => {
+          if (undoToasts.get(statusId)?.id === id) undoToasts.delete(statusId);
+        }, 5000);
+      } else {
+        saved.delete(statusId);
+        undoToasts.get(statusId)?.element.remove();
+        undoToasts.delete(statusId);
+        notify('Removed from pipeline', null, null, 2000);
+      }
     } finally {
-      button.disabled = false;
-      pending.delete(post.url);
+      pending.delete(statusId);
+      mounted().forEach(render);
+      scheduleRefresh();
     }
   }
+
+  function toggle(button) {
+    // X recycles articles. Never remove a post based on a stale row or URL.
+    const article = button.closest(tweet);
+    const match = article && permalink(article);
+    if (!match) return notify('Could not find the link to this post.');
+    const statusId = match[2];
+    if (statusId !== statusIds.get(button)) return attach(article);
+    const item = saved.get(statusId);
+    if (!item) return change(statusId, { type: 'relay.capture', post: capture(article, match) });
+    if (!item.removable) return notify('Review this post in Relay before making changes.');
+    change(statusId, { type: 'relay.remove', statusId, id: item.id });
+  }
+
+  document.addEventListener('visibilitychange', () => refresh(true));
+  window.addEventListener('focus', () => refresh(true));
+  setInterval(() => refresh(), 20000);
 
   function actionRow(article) {
     // Share is often unlabeled by test ID and its accessible name is localized.
@@ -151,7 +225,7 @@
     tip = document.createElement('div');
     tip.className = 'relay-x-tooltip';
     tip.setAttribute('aria-hidden', 'true'); // The button already has this name.
-    tip.textContent = label;
+    tip.textContent = button.getAttribute('aria-label');
     document.body.append(tip);
     const rect = button.getBoundingClientRect();
     const x = Math.max(6, Math.min(rect.right, innerWidth - 6) - tip.offsetWidth);
@@ -166,12 +240,10 @@
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'relay-x-button';
-    button.setAttribute('aria-label', label);
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS(svg.namespaceURI, 'path');
-    path.setAttribute('d', 'M22 2 9 15M22 2l-7 20-6-7-7-6Z');
     svg.append(path);
     button.append(svg);
     button.addEventListener('pointerenter', () => showTip(button));
@@ -184,7 +256,7 @@
       event.preventDefault();
       event.stopPropagation();
       hideTip();
-      if (event.isTrusted) save(button.closest(tweet), button);
+      if (event.isTrusted) toggle(button);
     });
     button.addEventListener('keydown', event => {
       if (event.key === 'Escape') hideTip();
@@ -212,6 +284,12 @@
       button = makeButton();
       buttons.set(article, button);
     }
+    const statusId = permalink(article)?.[2];
+    if (!statusIds.has(button) || statusIds.get(button) !== statusId) {
+      statusIds.set(button, statusId);
+      render(button);
+      scheduleRefresh();
+    }
     if (!row.classList.contains('relay-x-actions')) {
       const style = getComputedStyle(row);
       row.style.setProperty('--relay-x-inset', style.paddingInlineEnd);
@@ -237,7 +315,7 @@
     }
     changed.forEach(attach);
   }).observe(document.body, {
-    childList:true, subtree:true, attributes:true, attributeFilter:['role','data-testid','aria-label'],
+    childList:true, subtree:true, attributes:true, attributeFilter:['role','data-testid','aria-label','href'],
   });
   document.querySelectorAll(tweet).forEach(attach);
 })();

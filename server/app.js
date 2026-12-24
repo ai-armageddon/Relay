@@ -83,6 +83,18 @@ export async function createApp(db, options) {
     const memberDetail = id => ({memberId:id,member:accounts.list().find(a=>a.id===id)?.username})
     const undo = path.match(/^\/api\/posts\/([a-f0-9-]+)\/undo$/)
     if (method === 'GET' && path === '/api/extension' && isKey) return { username: user.username }
+    if (isKey && method === 'GET' && path === '/api/extension/saved') {
+      return {posts:queue.extensionSaved(queue.scope(user.id))}
+    }
+    if (isKey && method === 'POST' && path === '/api/extension/remove') {
+      const {id,statusId} = body
+      if (typeof id!=='string' || !/^[a-f0-9-]{36}$/.test(id) ||
+          typeof statusId!=='string' || !/^\d{1,22}$/.test(statusId)) fail(400, 'Invalid post identifiers.')
+      const detail = postDetail(id)
+      queue.remove(id,user.id,{statusId})
+      record('post.removed',detail)
+      return {}
+    }
     if (method === 'POST' && user && path === '/api/posts') {
       const { url, authorName, handle, text, imageUrl, avatarUrl, targets, hold } = body
       const result = queue.add({ url, authorName, handle, text, imageUrl, avatarUrl, targets, hold }, user.id)

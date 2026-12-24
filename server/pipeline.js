@@ -69,6 +69,7 @@ export class Pipeline {
         state TEXT, scheduledAt INTEGER, manual INTEGER, completedAt INTEGER
       );
       CREATE INDEX IF NOT EXISTS queue ON posts(state, scheduledAt);
+      CREATE INDEX IF NOT EXISTS active_captures ON posts(creator,id,url,state) WHERE state!='sent';
       CREATE TABLE IF NOT EXISTS deliveries (
         postId TEXT REFERENCES posts(id) ON DELETE CASCADE, botId TEXT REFERENCES bots(id),
         status TEXT, error TEXT, authorizedBy TEXT, PRIMARY KEY(postId, botId)
@@ -277,6 +278,38 @@ export class Pipeline {
     return this.reader.board(scope).posts
   }
 
+  // Match X links locally in the extension. Never send the user's browsing
+  // history to Relay or expose the board, other creators or route details.
+  extensionSaved(scope, statusId = null) {
+    const rows = this.db.prepare(`SELECT p.id,p.url,p.state,p.creator,d.botId,d.status,d.authorizedBy
+      FROM posts p LEFT JOIN deliveries d ON d.postId=p.id
+      WHERE p.creator=? AND p.state!='sent' ${statusId === null ? '' : 'AND p.url LIKE ?'}`)
+      .iterate(scope.id,...(statusId === null ? [] : ['%/status/'+statusId]))
+    const posts = new Map()
+    for (const {id,url,state,creator,...route} of rows) {
+      if (!posts.has(id)) posts.set(id,{id,url,state,creator,routes:[]})
+      if (route.botId !== null) posts.get(id).routes.push(route)
+    }
+    const saved = new Map()
+    for (const post of posts.values()) {
+      const access = this.access(scope,post,post.routes)
+      // Mixed posts with only confirmed visible routes belong in History.
+      if (!access || (!access.canManage && access.visible.every(d=>d.status==='sent'))) continue
+      const xId = post.url?.match(/\/status\/(\d{1,22})$/)?.[1]
+      if (!xId) continue
+      // Previously disjoint captures can become visible together after a
+      // grant change. Do not choose one of them for removal on the user's behalf.
+      if (saved.has(xId)) {
+        saved.get(xId).removable = false
+        continue
+      }
+      const removable = access.canManage && ['queued','held'].includes(post.state) &&
+        post.routes.every(d=>d.status==='pending' && d.authorizedBy===scope.id && scope.ids.has(d.botId))
+      saved.set(xId,{id:post.id,statusId:xId,removable})
+    }
+    return [...saved.values()]
+  }
+
   validateTargets(targets, scope) {
     if (!Array.isArray(targets) || new Set(targets).size !== targets.length ||
         !targets.every(id => typeof id === 'string' && scope.ids.has(id))) {
@@ -323,9 +356,14 @@ export class Pipeline {
     return {post,...access}
   }
 
-  remove(id,userId) {
+  remove(id,userId,extension = null) {
     const scope = this.scope(userId)
     this.atomic(() => {
+      if (extension) {
+        // A stale checkmark must never remove a newer capture of the same URL.
+        const [saved] = this.extensionSaved(scope,extension.statusId)
+        if (!saved?.removable || saved.id!==id) fail(409, 'This post changed. Check the pipeline in Relay.')
+      }
       const {post,canManage} = this.requireAccess(id,scope)
       if (!canManage) fail(403, 'You cannot remove this post.')
       this.db.prepare('DELETE FROM posts WHERE id=?').run(id)
