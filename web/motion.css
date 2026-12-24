@@ -1,0 +1,54 @@
+/* Keep the final layout in place during entry. Only new DOM nodes play an
+   entrance, so background refreshes leave existing cards and controls alone. */
+@keyframes relay-enter {
+  from { opacity:0; translate:0 var(--rise, 10px) }
+  to { opacity:1; translate:0 0 }
+}
+@keyframes relay-fade {
+  from { opacity:0 }
+  to { opacity:1 }
+}
+@keyframes relay-count {
+  from { opacity:.45; scale:.88 }
+  to { opacity:1; scale:1 }
+}
+@keyframes relay-popup {
+  from { opacity:0; translate:0 6px; scale:.985 }
+  to { opacity:1; translate:0 0; scale:1 }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root { --ease-out:cubic-bezier(.22,1,.36,1) }
+
+  /* Don't flash a second logo or a loading label on a fast response. */
+  .loading,.route-loading { animation:relay-fade 180ms ease 160ms backwards }
+  header { --rise:-5px; animation:relay-enter 280ms var(--ease-out) backwards }
+  .auth,.title-row { animation:relay-enter 310ms var(--ease-out) backwards }
+  nav a[aria-current]::after { animation:relay-fade 180ms ease }
+  .section-head,.notice,.daily-timeline,.history-status,.empty,.dropbox {
+    --rise:6px;
+    animation:relay-enter 280ms var(--ease-out) 30ms backwards;
+  }
+  .card,.settings section {
+    animation:relay-enter 340ms var(--ease-out) 60ms backwards;
+  }
+  .stack > .card:nth-child(2),.settings section:nth-of-type(2) { animation-delay:90ms }
+  .stack > .card:nth-child(3),.settings section:nth-of-type(3) { animation-delay:120ms }
+  .stack > .card:nth-child(n+4),.settings section:nth-of-type(n+4) { animation-delay:150ms }
+  .card[inert] * { animation:none }
+  .card:has(.menu-list) { position:relative; z-index:2 }
+
+  .count { animation:relay-count 230ms var(--ease-out) }
+  .slot-time,.day-preview > :not(svg),.day-axis span,.day-mark,.setting-item,.activity-list li {
+    animation:relay-fade 240ms ease-out;
+  }
+  .status,.status i { transition:background-color 210ms ease, color 210ms ease }
+  .day-mark { transition:transform 340ms var(--ease-out) }
+  .day-axis span { transition:left 340ms var(--ease-out), transform 340ms var(--ease-out) }
+  .day-track:not(:active) .day-cursor { transition:left 340ms var(--ease-out) }
+
+  dialog[open] { animation:relay-popup 230ms var(--ease-out) }
+  dialog[open]::backdrop { animation:relay-fade 170ms ease-out }
+  .menu-list { transform-origin:top right; animation:relay-popup 160ms var(--ease-out) }
+  .toast { --rise:12px; animation:relay-enter 260ms var(--ease-out) }
+}

@@ -7,6 +7,7 @@ import { HistoryPage } from './History'
 import { Settings, Credentials, Modals } from './Settings'
 import './styles.css'
 import './history.css'
+import './motion.css'
 
 async function request(path, method = 'GET', body, signal) {
   const result = await fetch('/api' + path, {
@@ -193,7 +194,7 @@ function App() {
     }}/> : data.user ? <>
       <Header current={current}/>
       <main className="container">
-        {data.historyOnly && current!=='history' ? <p role="status">Loading…</p> : <Page key={lastScope.current}/>}
+        {data.historyOnly && current!=='history' ? <p className="route-loading" role="status">Loading…</p> : <Page key={lastScope.current}/>}
       </main>
       <Modals/>
     </> : <Login/>}

@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
+import { MotionLayout } from './MotionLayout'
 import { Check, ChevronDown, History, RotateCw, Search, X } from 'lucide-react'
 import { Author, BrandIcon, Picture, brand, usePortal, when } from './shared'
 
@@ -78,14 +79,14 @@ function HistoryResults({query,clear}) {
         <RotateCw size={14}/>Refresh results
       </button>}
     </div>
-    <div className="stack" aria-busy={!!load}>
+    <MotionLayout className="stack" items=".card" watch={page?.expanded ? null : page} aria-busy={!!load}>
       {page?.posts.map(post => <HistoryItem key={post.id} post={post} show={show}/>)}
       {page && !count && <div className="empty"><History/>
         <h3>{query ? 'No matching posts' : 'No posts sent yet'}</h3>
         <p>{query ? 'Try a different author, phrase or link.' : 'Delivered posts will appear here.'}</p>
         {query && <button className="button" onClick={clear}>Show all posts</button>}
       </div>}
-    </div>
+    </MotionLayout>
     {error ? <div className="row between error history-error">
       <span role="alert">{error.message}</span>
       <button className="button" onClick={()=>{setLoad({...error.load,debounce:false});setError(null)}}>Try again</button>

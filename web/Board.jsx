@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { MotionLayout } from './MotionLayout'
 import { DailyTimeline } from './Daily'
 import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, Inbox, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, Dialog, Menu, Picture, Targets, TimeButton, flip, selected, usePortal, isSample, when, interval, brand, destinationLabel } from './shared'
@@ -187,7 +188,8 @@ export function Board() {
       },
     }
   }
-  return <>
+  return <MotionLayout className="pipeline" watch={data}
+    items=".card, .section-head, .issues h2, .stack > .button, .empty, .dropbox, .daily-timeline, .notice">
     <div className="title-row">
       <div className="row title"><h1>Pipeline</h1><span className={'status'+(blocked || data.manualOnly ? ' paused':'')}><i/>{status}</span></div>
       <div className="row actions">
@@ -203,9 +205,9 @@ export function Board() {
     {data.daily && <DailyTimeline scheduled={scheduled}/>}
     <div className="board">
       <section {...zone('schedule')}>
-        {failed.length > 0 && <div className="stack issues"><h2><CircleAlert size={18}/>Needs attention <span className="count">{failed.length}</span></h2><Cards posts={failed} render={card}/></div>}
+        {failed.length > 0 && <div className="stack issues"><h2><CircleAlert size={18}/>Needs attention <span className="count" key={failed.length}>{failed.length}</span></h2><Cards posts={failed} render={card}/></div>}
         <div className="section-head">
-          <h2><Clock3 size={19}/>Scheduled <span className="count">{scheduled.length}</span></h2>
+          <h2><Clock3 size={19}/>Scheduled <span className="count" key={scheduled.length}>{scheduled.length}</span></h2>
           {!data.daily && (data.user.admin ? <div className="row schedule-actions">
             <button className="buffer" onClick={() => show('buffer')}><Timer size={15}/>{interval(data.buffer)} buffer<ChevronDown size={14}/></button>
             <button className="buffer spread-action" onClick={() => show('buffer',{spread:true})}><Sun size={15}/>Spread over day</button>
@@ -218,7 +220,7 @@ export function Board() {
       </section>
       <section {...zone('hold')}>
         <div className="section-head">
-          <h2><Inbox size={20}/>On hold <span className="count">{held.length}</span></h2>
+          <h2><Inbox size={20}/>On hold <span className="count" key={held.length}>{held.length}</span></h2>
           <button className="icon help" title="How On hold works" onClick={() => show('help')}><CircleHelp size={17}/></button>
         </div>
         <div className="stack">
@@ -227,5 +229,5 @@ export function Board() {
         </div>
       </section>
     </div>
-  </>
+  </MotionLayout>
 }

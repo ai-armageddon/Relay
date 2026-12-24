@@ -104,21 +104,26 @@ function DayTrack({posts, daily}) {
       onPointerMove={e=>{if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(e)}}>
       <svg aria-hidden="true" viewBox="0 0 1000 32" preserveAspectRatio="none">
         <path d="M0 16H1000" stroke="#e8e7e4" strokeWidth="3"/>
-        <path d={points.map(x=>'M'+(1000*x)+' 9v14').join('')} stroke="#fa865e" strokeWidth={last>60 ? 2 : 4} vectorEffect="non-scaling-stroke" strokeLinecap="round"/>
+        <g stroke="#fa865e" strokeLinecap="round">
+          {last>60
+            ? <path className="day-mark" key={last} d={points.map(x=>'M'+(1000*x)+' 9v14').join('')} strokeWidth={2} vectorEffect="non-scaling-stroke"/>
+            : points.map((x,i)=><path className="day-mark" key={posts[i].id} d="M0 9v14" strokeWidth={4}
+                vectorEffect="non-scaling-stroke" style={{transform:'translateX('+x*1000+'px)'}}/>)}
+        </g>
       </svg>
       <span className="day-cursor" style={{left:points[index]*100+'%'}}/>
     </div>
     <div className="day-axis" aria-hidden="true">
-      {last ? ticks.map(i=><span key={i} style={{left:points[i]*100+'%'}}
+      {last ? ticks.map(i=><span key={posts[i].id} style={{left:points[i]*100+'%'}}
         className={i!==0 && i!==last && i!==center ? 'minor' : ''}>
         {formatClock(times[i])}
       </span>) : <><span>{formatClock(start)}</span><span style={{left:'100%'}}>{formatClock(end)}</span></>}
     </div>
     <div className="day-detail row">
       <button className="day-preview" onClick={()=>show('preview',{post})} title="View post preview">
-        <time dateTime={new Date(post.scheduledAt).toISOString()}>{time}</time>
+        <time key={post.scheduledAt} dateTime={new Date(post.scheduledAt).toISOString()}>{time}</time>
         <Picture key={post.id} className="avatar" src={post.avatarUrl} initials={name[0].toUpperCase()}/>
-        <b>{name}</b><span>{post.text || post.url}</span><Eye size={15}/>
+        <b key={'name-'+post.id}>{name}</b><span key={'text-'+post.id}>{post.text || post.url}</span><Eye size={15}/>
       </button>
       <div className="row day-arrows">
         <button className="icon" aria-label="Previous post" disabled={!index} onClick={()=>select(index-1)}><ChevronLeft size={16}/></button>

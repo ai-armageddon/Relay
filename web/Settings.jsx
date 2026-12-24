@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import { Check, ChevronRight, Copy, History, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
 import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
+import { MotionLayout } from './MotionLayout'
 import { ScheduleSettings, windowLabel } from './Daily'
 import { SendNowDialog } from './Board'
 
@@ -53,7 +54,7 @@ function BotAccounts() {
 export function Settings() {
   const { data, show } = usePortal()
   const admin = data.user.admin
-  return <div className="narrow settings">
+  return <MotionLayout className="narrow settings" watch={data} items="section">
     <div className="title-row"><h1>Settings</h1></div>
     <section>
       <div className="between row schedule-heading"><h2><Timer size={20}/>Automatic schedule</h2>
@@ -112,7 +113,7 @@ export function Settings() {
       </div>}
     </section>}
     {admin && <Activity/>}
-  </div>
+  </MotionLayout>
 }
 
 const actionLabels = {

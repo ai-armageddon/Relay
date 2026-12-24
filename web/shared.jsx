@@ -143,6 +143,6 @@ export function TimeButton({post}) {
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
       <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18"/>
     </svg>
-    {when(post.scheduledAt)}<ChevronDown size={13}/>
+    <span className="slot-time" key={post.scheduledAt}>{when(post.scheduledAt)}</span><ChevronDown size={13}/>
   </button>
 }
