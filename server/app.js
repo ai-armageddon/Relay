@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { extname, resolve, sep } from 'node:path'
 import { Accounts } from './accounts.js'
 import { Pipeline, fail } from './pipeline.js'
-import { xStatus } from './links.js'
 import { BotError, checkBot, checkIdentity, discoverTelegramChats } from './bots.js'
 import { isIP } from 'node:net'
+import { TelegramInbox } from './inbox.js'
 
 const root = fileURLToPath(new URL('../dist/', import.meta.url))
 const types = { '.css':'text/css', '.js':'text/javascript', '.html':'text/html', '.svg':'image/svg+xml', '.png':'image/png', '.woff2':'font/woff2', '.webp':'image/webp', '.txt':'text/plain; charset=utf-8' }
@@ -49,6 +49,8 @@ export async function createApp(db, options) {
     check:options.check ?? (bot => checkBot(bot, options.botFetch)),
     checkIdentity:options.checkIdentity ?? (bot => checkIdentity(bot, options.botFetch)),
   })
+  const inbox = new TelegramInbox(queue, { fetch:options.botFetch, enabled:!!options.telegramInbox,
+    identity:options.checkIdentity ?? (bot => checkIdentity(bot, options.botFetch)) })
   let findingChats = false
   if (demo && !accounts.count()) await (await import('./demo.js')).seed(accounts, queue)
   let setupCode = options.setupCode
@@ -57,6 +59,16 @@ export async function createApp(db, options) {
     else setupCode = setup.read()
   }
   const attempts = new Map()
+  // One per-IP bucket for every password guess: setup, login, redemption and changes.
+  const throttle = req => {
+    const ip = clientAddress(req, trustLoopbackProxy)
+    const now = Date.now()
+    for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k)
+    const tracker = attempts.get(ip) || { until: now + 60000, count: 0 }
+    if (++tracker.count > 15) fail(429, 'Too many attempts. Wait a minute and try again.')
+    attempts.set(ip, tracker)
+    return ip
+  }
   const cookie = demo ? 'relay_demo' : 'relay'
   const setSession = (res, value) => res.setHeader('Set-Cookie',
     cookie + '=' + value + '; HttpOnly; Path=/; SameSite=Strict; Max-Age=' + (value ? 1209600 : 0) +
@@ -76,13 +88,7 @@ export async function createApp(db, options) {
     const user = isKey ? accounts.fromKey(/^Bearer (\S+)$/i.exec(authorization)?.[1]) : accounts.session(session)
     if (isKey && !user) fail(401, 'Invalid extension key. Reconnect in extension options.')
     const record = (action, detail) => accounts.record(user,action,detail,isKey ? 'extension' : 'portal')
-    const postDetail = id => {
-      const post = db.prepare('SELECT url,state,scheduledAt FROM posts WHERE id=?').get(id)
-      // A web link may carry a private sharing token in its path or query.
-      if (post?.url && !xStatus(post.url)) post.url = new URL(post.url).origin
-      const destinations = db.prepare(`SELECT b.id,b.platform,b."group" FROM deliveries d JOIN bots b ON d.botId=b.id WHERE d.postId=?`).all(id)
-      return {postId:id,...post,destinations}
-    }
+    const postDetail = id => queue.postDetail(id)
     const memberDetail = id => ({memberId:id,member:accounts.list().find(a=>a.id===id)?.username})
     const undo = path.match(/^\/api\/posts\/([a-f0-9-]+)\/undo$/)
     if (method === 'GET' && path === '/api/extension' && isKey) return { username: user.username }
@@ -133,18 +139,23 @@ export async function createApp(db, options) {
       const bots = queue.bots().filter(bot => scope.ids.has(bot.id))
       const {buffer,paused,daily,deliveryEnabled,manualOnly} = queue.config()
       return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
+        // Workspace-wide, like the daily limit it is measured against.
+        ...(user.admin && daily && {sentToday:queue.sentToday()}),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
-        ...(user.admin && {invites:accounts.listInvites(),activity:accounts.activity()}),
+        ...(user.admin && {invites:accounts.listInvites(),resets:accounts.listResets(),activity:accounts.activity(),
+          ...(!demo && {telegramInbox:inbox.view()})}),
         ...queue.reader.board(scope), pairCandidate:queue.pairCandidate(scope,{allowWeb:true})?.id,
         bots: user.admin ? bots : bots.map(({id,platform,group}) => ({id,platform,group})) }
     }
-    if (method === 'POST' && ['/api/setup','/api/login','/api/invites/redeem'].includes(path)) {
-      const ip = clientAddress(req, trustLoopbackProxy)
-      const now = Date.now()
-      for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k)
-      const tracker = attempts.get(ip) || { until: now + 60000, count: 0 }
-      if (++tracker.count > 15) fail(429, 'Too many attempts. Wait a minute and try again.')
-      attempts.set(ip, tracker)
+    if (method === 'POST' && ['/api/setup','/api/login','/api/invites/redeem','/api/password-reset/redeem'].includes(path)) {
+      const ip = throttle(req)
+      if (path === '/api/password-reset/redeem') {
+        if (user) fail(409, 'Sign out before using a reset link.')
+        const login = await accounts.redeemReset(body.token,body.password)
+        attempts.delete(ip)
+        setSession(res,login.session)
+        return {}
+      }
       if (path === '/api/invites/redeem') {
         if (user) fail(409, 'Sign out before accepting an invitation.')
         const login = await accounts.redeemInvite(body.token,body.username,body.password)
@@ -170,6 +181,13 @@ export async function createApp(db, options) {
     if (method === 'GET' && path === '/api/history') {
       const query = new URLSearchParams(req.url.split('?')[1])
       return queue.reader.history(queue.scope(user.id),{q:query.get('q') ?? '', before:query.get('before')})
+    }
+    if (method === 'POST' && path === '/api/password') {
+      if (demo) fail(403, 'The demo account password can’t be changed.')
+      const ip = throttle(req)
+      await accounts.changePassword(user,session,body.currentPassword,body.newPassword)
+      attempts.delete(ip)
+      return {}
     }
     const immediate = path.match(/^\/api\/posts\/([a-f0-9-]+)\/send-now$/)
     if (method === 'POST' && immediate) {
@@ -206,7 +224,9 @@ export async function createApp(db, options) {
         record('post.removed',detail)
       } else {
         queue.edit(id,body,user.id)
-        record(body.unpair === true ? 'post.unpaired' : 'post.updated',{...postDetail(id),mode:body.mode})
+        record(body.unpair === true ? 'post.unpaired' : 'post.updated',{...postDetail(id),mode:body.mode,...(body.day !== undefined && {day:body.day})})
+        // The new time tells the portal whether the post actually changed day.
+        if (body.day !== undefined) return {scheduledAt:queue.post(id).scheduledAt}
       }
     } else {
       if (!user.admin) fail(403, 'Administrator access required.')
@@ -235,6 +255,19 @@ export async function createApp(db, options) {
         } finally {
           if (discover) findingChats = false
         }
+      }
+      // Owner-only. The token stays on the server, like every other bot credential.
+      if (path === '/api/telegram-inbox') {
+        if (method === 'POST') return await inbox.connect(user,body)
+        if (method === 'PATCH') { inbox.update(user,body); return {} }
+        if (method === 'DELETE') { inbox.disconnect(user); return {} }
+      }
+      if (path === '/api/telegram-inbox/link' && method === 'POST') return inbox.createLink(user)
+      const reset = path.match(/^\/api\/users\/([a-f0-9-]+)\/reset$/)
+      if (reset && method === 'POST') return accounts.createReset(user,reset[1])
+      if (reset && method === 'DELETE') {
+        accounts.revokeReset(user,reset[1])
+        return {}
       }
       const access = path.match(/^\/api\/users\/([a-f0-9-]+)\/access$/)
       const account = path.match(/^\/api\/bot-accounts\/([a-f0-9-]+)$/)
@@ -291,5 +324,5 @@ export async function createApp(db, options) {
       json(err.status || 500, { error: err.status ? err.message : 'Unexpected server error.' })
     }
   })
-  return { server, queue, accounts }
+  return { server, queue, accounts, inbox }
 }

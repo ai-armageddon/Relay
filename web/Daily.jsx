@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { ChevronLeft, ChevronRight, Eye, Sun, Timer } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, Sun, Timer } from 'lucide-react'
+import { toast } from 'sonner'
 import { Dialog, Footer, Picture, usePortal } from './shared'
 import './daily.css'
 
@@ -11,8 +12,54 @@ const formatClock = value => {
 }
 const minutes = value => Number(value.slice(0,2))*60 + Number(value.slice(3))
 
-export function windowLabel({start,end,timeZone}) {
-  return formatClock(start)+' – '+formatClock(end)+' · '+timeZone.replaceAll('_',' ')
+export function windowLabel({start,end,timeZone,limit}) {
+  return formatClock(start)+' – '+formatClock(end)+' · '+timeZone.replaceAll('_',' ')+(limit ? ' · Up to '+limit+' a day' : '')
+}
+
+// YYYY-MM-DD in a time zone, so dates compare and sort as strings.
+export const dayKey = (timeZone, time) => new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(time)
+const nextKey = key => new Date(Date.parse(key+'T12:00:00Z')+86400000).toISOString().slice(0,10)
+export function dayName(key, today) {
+  if (key === today) return 'Today'
+  if (key === nextKey(today)) return 'Tomorrow'
+  return new Intl.DateTimeFormat('en-US',{timeZone:'UTC',weekday:'short',month:'short',day:'numeric',
+    year:key.slice(0,4) !== today.slice(0,4) ? 'numeric' : undefined}).format(Date.parse(key+'T12:00:00Z'))
+}
+const plural = (count, word) => count+' '+word+(count === 1 ? '' : 's')
+
+// Next day and Earlier day keep the post automatic. The server answers with
+// the new time, which says whether an earlier day had room.
+export function useDayMove(onMoved) {
+  const {data,change} = usePortal()
+  return async (post, day) => {
+    const zone = data.daily.timeZone
+    const today = dayKey(zone,Date.now())
+    const before = dayKey(zone,post.scheduledAt)
+    const result = await change('/posts/'+post.id,'PATCH',{day})
+    if (!result?.scheduledAt) return
+    const after = dayKey(zone,result.scheduledAt)
+    if (after === before) toast.error(day === 'previous' && data.daily.limit
+      ? 'Earlier days are full. The daily limit is '+data.daily.limit+'.' : 'This post is already on its earliest day.')
+    else toast.success('Moved to '+(dayName(after,today) === 'Today' ? 'today' : dayName(after,today)))
+    onMoved?.(after,post.id)
+  }
+}
+
+// For the post buffer, which has no timeline: a count per local day.
+export function DayCounts({posts}) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const today = dayKey(zone,Date.now())
+  const counts = new Map()
+  for (const post of posts) {
+    if (post.scheduledAt == null) continue
+    const key = dayKey(zone,post.scheduledAt)
+    counts.set(key,(counts.get(key) ?? 0)+1)
+  }
+  const keys = [...counts.keys()].sort()
+  if (!keys.length) return null
+  const shown = keys.slice(0,3)
+  const later = keys.slice(3).reduce((sum,key)=>sum+counts.get(key),0)
+  return <small className="day-counts">{shown.map(key=>dayName(key,today)+' '+counts.get(key)).join(' · ')}{later ? ' · Later '+later : ''}</small>
 }
 
 export function ScheduleSettings({spread}) {
@@ -23,11 +70,12 @@ export function ScheduleSettings({spread}) {
   const [zone,setZone] = useState(data.daily?.timeZone ?? localZone)
   const [choices] = useState(()=>[...new Set([localZone,zone,'UTC',...zones])])
   const [gap,setGap] = useState(data.buffer)
+  const [limit,setLimit] = useState(String(data.daily?.limit ?? ''))
   const invalid = daily && start && end && start >= end
   function save(event) {
     event.preventDefault()
     if (invalid) return
-    const settings = daily ? {daily:{start,end,timeZone:zone}} : {daily:null,buffer:Number(gap)}
+    const settings = daily ? {daily:{start,end,timeZone:zone,...(limit.trim() && {limit:Number(limit)})}} : {daily:null,buffer:Number(gap)}
     submit('/settings','PATCH',settings,daily ? 'Daily schedule updated' : 'Post buffer updated')
   }
   return <Dialog title="Automatic schedule">
@@ -49,7 +97,11 @@ export function ScheduleSettings({spread}) {
               <option key={name} value={name}>{name.replaceAll('_',' ')}{name===localZone ? ' (local)' : ''}</option>)}
           </select>
         </label>
-        <small>Each minute has one slot. Paired posts share a slot and go out back-to-back. When the window closes or fills up, the rest start the next day. Posts on hold and custom times stay as they are.</small>
+        <label>Posts per day <span className="optional">Optional</span>
+          <input type="number" min="1" max="1440" step="1" inputMode="numeric" value={limit} placeholder="No limit" onChange={e=>setLimit(e.target.value)}/>
+          <small>When a day reaches the limit, the rest move to the next day. Posts already sent today and custom times count toward it. A pair counts as two posts.</small>
+        </label>
+        <small>Each minute has one slot. Paired posts share a slot and go out back-to-back. When the window closes or fills up, the rest start the next day. Posts on hold and custom times stay as they are. Use <b>Next day</b> on a post to keep it for a later day.</small>
       </> : <>
         <label>Minutes between posts<input type="number" required name="buffer" min="1" max="10080" value={gap} onChange={e=>setGap(e.target.value)}/></label>
         <p>Automatic times will update. Paired posts go out back-to-back with no buffer between them. Posts with a custom time will keep their schedule.</p>
@@ -59,9 +111,10 @@ export function ScheduleSettings({spread}) {
   </Dialog>
 }
 
-function DayTrack({posts, daily}) {
-  const {show} = usePortal()
-  const [selected,setSelected] = useState(null)
+function DayTrack({posts, daily, focus, today, onMoved}) {
+  const {show,busy} = usePortal()
+  const [selected,setSelected] = useState(focus ?? null)
+  const move = useDayMove(onMoved)
   const index = Math.max(0,posts.findIndex(p=>p.id===selected))
   const post = posts[index]
   const last = posts.length-1
@@ -130,6 +183,12 @@ function DayTrack({posts, daily}) {
         <Picture key={post.id} className="avatar" src={post.avatarUrl} initials={name[0].toUpperCase()}/>
         <b key={'name-'+post.id}>{name}</b><span key={'text-'+post.id}>{post.text || post.url}</span><Eye size={15}/>
       </button>
+      {post.canManage && <div className="row day-moves">
+        {dayKey(daily.timeZone,post.scheduledAt) > today && <button className="small-link" disabled={busy} title="Let this post go out on an earlier day"
+          onClick={()=>move(post,'previous')}><ChevronsLeft size={15}/>Earlier day</button>}
+        <button className="small-link" disabled={busy} title="Keep this post for the next day. Relay still picks the time."
+          onClick={()=>move(post,'next')}>Next day<ChevronsRight size={15}/></button>
+      </div>}
       <div className="row day-arrows">
         <button className="icon" aria-label="Previous post" disabled={!index} onClick={()=>select(index-1)}><ChevronLeft size={16}/></button>
         <small>{index+1} / {posts.length}</small>
@@ -140,20 +199,30 @@ function DayTrack({posts, daily}) {
 }
 
 export function DailyTimeline({scheduled}) {
-  const {data:{daily,user},show} = usePortal()
+  const {data:{daily,user,sentToday},show} = usePortal()
   const [selectedDate,setDate] = useState(null)
-  const format = new Intl.DateTimeFormat('en-US',{timeZone:daily.timeZone,weekday:'short',month:'short',day:'numeric',year:'numeric'})
+  const [focus,setFocus] = useState(null)
+  const today = dayKey(daily.timeZone,Date.now())
+  // Every post going out that day, including custom times. Pairs count as two.
+  const counts = new Map()
   const byDate = new Map()
   for (const post of scheduled) {
+    if (post.scheduledAt == null) continue
+    const day = dayKey(daily.timeZone,post.scheduledAt)
+    counts.set(day,(counts.get(day) ?? 0)+1)
     if (post.manual || post.state !== 'queued') continue
-    const day = format.format(post.scheduledAt)
     if (!byDate.has(day)) byDate.set(day,[])
     byDate.get(day).push(post)
   }
-  const dates = [...byDate.keys()]
+  if (sentToday && !counts.has(today)) counts.set(today,0)
+  const dates = [...counts.keys()].sort()
   const index = Math.max(0,dates.indexOf(selectedDate))
   const date = dates[index]
   const posts = byDate.get(date)
+  const custom = (counts.get(date) ?? 0)-(posts?.length ?? 0)
+  // The limit covers the whole workspace. Only the owner sees every post.
+  const used = day => (counts.get(day) ?? 0)+(day === today && user.admin ? sentToday ?? 0 : 0)
+  function moved(day,id) { setDate(day); setFocus(id) }
   return <section className="daily-timeline" aria-label="Daily schedule">
     <div className="row between day-header">
       <div className="row day-heading">
@@ -162,14 +231,23 @@ export function DailyTimeline({scheduled}) {
       </div>
       {user.admin && <button className="small-link" onClick={()=>show('buffer')}>Edit schedule</button>}
     </div>
-    {posts ? <>
-      <div className="row day-date">
-        {dates.length>1 && <button className="icon" aria-label="Previous day" disabled={index===0} onClick={()=>setDate(dates[index-1])}><ChevronLeft size={15}/></button>}
-        <b>{date===format.format(Date.now()) ? 'Today' : date}</b>
-        {dates.length>1 && <button className="icon" aria-label="Next day" disabled={index===dates.length-1} onClick={()=>setDate(dates[index+1])}><ChevronRight size={15}/></button>}
-        <small>{posts.length} automatic {posts.length===1 ? 'post' : 'posts'}</small>
+    {dates.length ? <>
+      <div className="day-chips" role="group" aria-label="Posts per day">
+        {dates.map(day => {
+          const full = user.admin && daily.limit && used(day) >= daily.limit
+          return <button key={day} type="button" aria-pressed={day===date} className={full ? 'full' : undefined}
+            onClick={()=>{setDate(day);setFocus(null)}}>
+            <b>{dayName(day,today)}</b>
+            <span>{plural(counts.get(day),'post')}{day===today && user.admin && sentToday ? ' · '+sentToday+' sent' : ''}</span>
+            {user.admin && daily.limit && <small>{used(day)} / {daily.limit}</small>}
+          </button>
+        })}
       </div>
-      <DayTrack key={date} posts={posts} daily={daily}/>
+      <div className="row day-date">
+        <small>{posts ? plural(posts.length,'automatic post') : 'No automatic posts'}{custom > 0 ? ' · '+custom+' at a custom time' : ''}</small>
+      </div>
+      {posts ? <DayTrack key={date+(focus ?? '')} posts={posts} daily={daily} focus={focus} today={today} onMoved={moved}/>
+        : <p>{date===today && !counts.get(date) ? plural(sentToday,'post')+' sent today. Nothing else is scheduled.' : 'Only custom times this day.'}</p>}
     </> : <p>Your next automatic post will appear here.</p>}
   </section>
 }

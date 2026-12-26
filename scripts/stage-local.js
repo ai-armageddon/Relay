@@ -18,7 +18,7 @@ copyFileSync('web/public/relay-share-82b62e996df81fdc.webp',join(dist,'relay-sha
 copyFileSync('web/public/third-party-notices.txt',join(dist,'third-party-notices.txt'))
 packageExtension(join(dist,'relay-extension.zip'))
 mkdirSync(join(stage,'server'))
-for (const name of ['accounts','app','bots','daily','destinations','history','links','pipeline','runtime','start']) {
+for (const name of ['accounts','app','bots','daily','destinations','history','inbox','links','pipeline','recover','runtime','start']) {
   copyFileSync('server/'+name+'.js',join(stage,'server',name+'.js'))
 }
 writeFileSync(join(stage,'package.json'),JSON.stringify({

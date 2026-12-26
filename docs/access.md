@@ -21,6 +21,29 @@ For a Discord-only member, check the intended Discord channel and leave all othe
 
 The server checks every request after reading its body. The frontend normally refreshes every five seconds and on returning to the tab. Previously seen information cannot be recalled. Entries from unrelated destinations can share the same original X URL without disclosing one another. Relay prevents duplicate active assignments to the same destination.
 
+## Passwords and recovery
+
+Relay sends no email, so recovery goes through the owner or the server.
+
+- **Change password** in Settings requires the current password. It keeps the current session and signs out every other session for that login. The extension key keeps working. The shared demo login cannot be changed.
+- For a member who forgot their password, the owner chooses **Reset password** under Team and shares the link privately. It expires after 24 hours and works once. Creating another link replaces the previous one, and the owner can revoke an unused link. The member opens it signed out, chooses a new password, and is signed in; their other sessions end. Grants, queued and held posts, pending deliveries and the extension key are unchanged, unlike removing and re-inviting them. Relay stores only a digest of the token. Treat the link like a password.
+- The owner cannot use a reset link. If the owner password is lost, use the recovery command on the server. It works for any login, signs out that login's sessions and records `account.password-reset` with the source `server`. It needs the existing `relay.sqlite` and `bot.key`, never initializes state, and refuses while Relay holds the database. Use the service's `NODE_ENV` and `DATA_DIR`.
+
+```sh
+# Stop the service first, then:
+DATA_DIR=/absolute/path/to/data node server/recover.js <username>
+```
+
+With Docker Compose, using the same `PUBLIC_URL` as `docker compose up`:
+
+```sh
+docker compose stop relay
+docker compose run --rm -it relay node server/recover.js <username>
+docker compose start relay
+```
+
+The command prompts twice with hidden input. Piped input uses the first line. Password attempts, changes and reset redemptions share the per-address login limit. Activity records changes, reset links and redemptions, never passwords or tokens.
+
 ## Revocation and scheduling
 
 Relay records the account that authorized each pending destination. Adding or removing a destination alone leaves unchanged routes with their original authorization. Explicitly scheduling or retrying approves the remaining unsent routes as the acting user. The shared scheduling controls are available only if all routes are visible to the actor.

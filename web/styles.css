@@ -26,7 +26,7 @@ button,fieldset { border: 0; padding: 0; background: none }
 a { text-decoration: none }
 button:disabled { cursor: default }
 :focus-visible { outline: 3px solid #fca489; outline-offset: 2px }
-button, .row, .wordmark, .bar, nav, nav a, .account, .trigger, .title-row, .section-head, h2, .card-head, .author, .card-footer, .targets, .status, .notice, .toast, .setting-item { display: flex; align-items:center }
+button, .row, .wordmark, .bar, nav, nav a, .account, .trigger, .title-row, .section-head, h2, .card-head, .author, .card-footer, .targets, .status, .notice, .setting-item { display: flex; align-items:center }
 button, .button { justify-content: center; gap: 7px }
 svg { flex-shrink: 0; stroke-width: 1.85 }
 img, .sample, .fallback { display: block; object-fit:cover; flex-shrink:0 }
@@ -219,8 +219,9 @@ input:focus,textarea:focus { outline:none; border-color:var(--accent); box-shado
 textarea { resize:vertical; display:block; min-height:80px }
 input::placeholder,textarea::placeholder { color:#909398 }
 input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--accent) }
+input[type=radio] { width:16px; height:16px; margin:0; padding:0; flex:none; box-shadow:none; accent-color:var(--accent) }
 label, legend { display:block; font-weight:560; font-size:13.5px; padding:0 }
-label input:not([type=checkbox]),label textarea,#post-links { margin-top:7px }
+label input:not([type=checkbox]):not([type=radio]),label textarea,#post-links { margin-top:7px }
 label small,fieldset small,#link-help { margin-top:7px; font-weight:430 }
 label.check { display:flex; gap:9px; cursor:pointer }
 .pair-choice small { margin:3px 0 0 25px; overflow-wrap:anywhere }
@@ -239,8 +240,6 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
 .details p { color:#2d3035; white-space:pre-wrap; font-size:15px; overflow-wrap:anywhere }
 .full-picture { width:100%; border-radius:12px; object-fit:contain; max-height:65vh }
 .full-picture.sample { aspect-ratio:1; max-height:none }
-.toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); font-size:13.5px; z-index:20; background:#202123; color:white; gap:10px; padding:13px 18px; border-radius:12px; box-shadow:0 4px 24px #0002; max-width:92vw; width:max-content }
-.toast button { color:#ddd; margin-left:12px }
 .settings section { margin-bottom:17px; padding:22px 26px 23px }
 .settings section p { margin:8px 0 0 }
 .settings .button { min-height:34px; font-size:13px; padding:0 12px; border-radius:9px }
@@ -266,6 +265,10 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
 .auth h1 { font-size:26px; letter-spacing:-1px }
 .auth p { margin:7px 0 26px }
 .auth button { min-height:42px; font-size:14px }
+.forgot { margin-top:18px; font-size:13px }
+.forgot summary { cursor:pointer; width:fit-content; color:#ca3d17; font-weight:550 }
+.forgot summary:hover { text-decoration:underline }
+.auth .forgot p { margin:8px 0 0; font-size:13px; line-height:1.55 }
 .loading { text-align:center }
 
 @media(max-width:1150px) {
@@ -401,6 +404,9 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
 /* Team access */
 .team-info { min-width:0; overflow-wrap:anywhere }
 .team-row .actions { margin-left:auto; flex-shrink:0 }
+.team-info .reset-note { color:#854219 }
+.reset-note svg { display:inline-block; vertical-align:-2px; margin-right:5px }
+.reset-note .small-link { display:inline-flex; font-size:12.5px; margin-left:6px }
 .access-options { display:grid; gap:7px; max-height:260px; overflow:auto; border-radius:10px }
 .access-option { display:flex; align-items:center; gap:10px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; overflow-wrap:anywhere }
 .access-option:has(:checked) { border-color:var(--edge); background:var(--bg) }
@@ -436,3 +442,32 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
 @media (max-width:420px) {
   .bot-account .account-heading .account-controls { width:100%; justify-content:flex-end }
 }
+
+/* Notifications. Sonner injects its base styles after this sheet, so these
+   selectors are one step more specific than the ones they replace. */
+[data-sonner-toaster][data-sonner-theme] { font-family:inherit }
+[data-sonner-toaster] .toast[data-styled=true] {
+  color:#1f2022; background:#fff; border:1px solid var(--line); border-radius:12px; padding:13px 12px 13px 15px; gap:10px;
+  font-size:13.5px; line-height:1.45; letter-spacing:-.1px; box-shadow:0 8px 28px #2924171a,0 2px 4px #00000008;
+}
+[data-sonner-toaster] .toast[data-styled=true] [data-icon] { margin:0; width:17px; height:17px; color:#24985f }
+[data-sonner-toaster] .toast[data-styled=true][data-type=error] [data-icon] { color:#c13e24 }
+[data-sonner-toaster] .toast[data-styled=true] [data-title] { font-weight:560; line-height:1.45 }
+[data-sonner-toaster] .toast[data-styled=true] [data-description] { color:var(--muted); font-size:12.5px; line-height:1.45 }
+[data-sonner-toaster] .toast[data-styled=true] [data-button] {
+  height:29px; padding:0 10px; border-radius:8px; font-size:12.5px; font-weight:590; letter-spacing:-.12px;
+  color:#ad3615; background:#fff2ed; border:1px solid #fccfbe; transition:background-color .15s, border-color .15s;
+}
+[data-sonner-toaster] .toast[data-styled=true] [data-button]:hover { background:#ffe7dd; border-color:#eb926f }
+[data-sonner-toaster] .toast[data-styled=true] [data-close-button] {
+  order:9; position:static; transform:none; flex-shrink:0; width:26px; height:26px; margin:-2px 0 -2px 2px;
+  border:0; border-radius:7px; color:#777b7e; background:none;
+}
+[data-sonner-toaster] .toast[data-styled=true]:hover [data-close-button]:hover { background:#f2f2f1; border:0; color:#1f2022 }
+.settings section .access-warning { font-size:13px; color:#854219; background:#fff3e5; padding:11px 13px; border-radius:10px }
+.inbox-options { margin-top:16px; display:grid; gap:10px }
+.inbox-options legend { margin-bottom:2px }
+.inbox-connect fieldset { display:grid; gap:10px }
+.inbox-connect fieldset legend { margin-bottom:2px }
+.inbox-options .check,.inbox-connect fieldset .check { align-items:center; font-weight:480 }
+.inbox-connect fieldset + fieldset { margin-top:10px }

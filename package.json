@@ -12,12 +12,13 @@
     "demo": "npm run build && node server/start.js --demo",
     "start": "npm run build && node server/start.js",
     "serve": "node server/start.js",
+    "recover": "node server/recover.js",
     "stage:local": "node scripts/stage-local.js",
     "release": "node scripts/release-repost.js --origin",
     "verify:release": "node scripts/verify-repost.js --origin",
     "release:repost": "node scripts/release-repost.js",
     "test": "node --test tests/*.test.js tests/extension/*.test.js",
-    "test:offline": "node --test tests/accounts.test.js tests/history.test.js tests/invites.test.js tests/bots.test.js tests/extension/*.test.js tests/onboarding.test.js tests/permissions.test.js tests/pipeline.test.js tests/daily.test.js tests/links.test.js tests/pairing.test.js tests/production.test.js tests/release.test.js tests/send-now.test.js tests/telegram-topics.test.js tests/destinations.test.js"
+    "test:offline": "node --test tests/accounts.test.js tests/history.test.js tests/invites.test.js tests/bots.test.js tests/extension/*.test.js tests/onboarding.test.js tests/permissions.test.js tests/pipeline.test.js tests/daily.test.js tests/links.test.js tests/pairing.test.js tests/production.test.js tests/release.test.js tests/send-now.test.js tests/telegram-topics.test.js tests/destinations.test.js tests/passwords.test.js tests/telegram-inbox.test.js tests/daily-limit.test.js"
   },
   "devDependencies": {
     "@fontsource-variable/geist": "5.3.1",
@@ -26,6 +27,7 @@
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "rollup": "4.68.8",
+    "sonner": "2.0.8",
     "vite": "7.3.8"
   }
 }

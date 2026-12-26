@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
-import { DailyTimeline } from './Daily'
-import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
+import { DailyTimeline, DayCounts, dayKey, useDayMove } from './Daily'
+import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, ChevronsLeft, ChevronsRight, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
 
 function deliveryBlock(data) {
@@ -93,6 +93,10 @@ function PostCard({ post, drag, setDrag }) {
   const held = post.state === 'held'
   const failed = post.state === 'failed'
   const sending = post.state === 'sending'
+  const move = useDayMove()
+  // Day moves keep a post automatic, so they apply only to the daily schedule.
+  const daily = data.daily && post.state === 'queued' && !post.manual && post.scheduledAt != null
+  const later = daily && dayKey(data.daily.timeZone,post.scheduledAt) > dayKey(data.daily.timeZone,Date.now())
   const managed = post.canManage === true
   const movable = managed && !sending && !failed && data.bots.length > 0
   const preview = () => show('preview', {post})
@@ -121,6 +125,8 @@ function PostCard({ post, drag, setDrag }) {
           {!isSample(post) && <a href={post.url} target="_blank" rel="noreferrer"><ArrowUpRight/>{openLabel(post)}</a>}
           {managed && post.pairPosition && <button onClick={()=>edit(post,{unpair:true},'Posts unpaired')}><Unlink2/>Unpair posts</button>}
           {managed && data.bots.length>0 && <button onClick={schedule}><CalendarClock/>{held || failed ? 'Schedule post':'Change schedule'}</button>}
+          {managed && daily && later && <button onClick={() => move(post,'previous')}><ChevronsLeft/>Earlier day</button>}
+          {managed && daily && <button onClick={() => move(post,'next')}><ChevronsRight/>Next day</button>}
           {managed && !held && <button onClick={hold}><Inbox/>Move to On hold</button>}
           {managed && <button className="danger" onClick={() => show('confirm',{ post, title:'Remove post?', message:post.pairPosition
             ? 'Relay will remove only this post. The other post in the pair stays scheduled.'
@@ -222,9 +228,10 @@ export function Board() {
     {data.daily && <DailyTimeline scheduled={scheduled}/>}
     <div className="board">
       <section {...zone('schedule')}>
-        {failed.length > 0 && <div className="stack issues"><h2><CircleAlert size={18}/>Needs attention <span className="count" key={failed.length}>{failed.length}</span></h2><Cards posts={failed} render={card}/></div>}
+        {failed.length > 0 && <div className="stack issues"><h2 id="needs-attention" tabIndex={-1}><CircleAlert size={18}/>Needs attention <span className="count" key={failed.length}>{failed.length}</span></h2><Cards posts={failed} render={card}/></div>}
         <div className="section-head">
           <h2><Clock3 size={19}/>Scheduled <span className="count" key={scheduled.length}>{scheduled.length}</span></h2>
+          {!data.daily && <DayCounts posts={scheduled}/>}
           {!data.daily && (data.user.admin ? <div className="row schedule-actions">
             <button className="buffer" onClick={() => show('buffer')}><Timer size={15}/>{interval(data.buffer)} buffer<ChevronDown size={14}/></button>
             <button className="buffer spread-action" onClick={() => show('buffer',{spread:true})}><Sun size={15}/>Spread over day</button>

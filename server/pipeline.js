@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { checkBot, sendPost } from './bots.js'
 import { Accounts } from './accounts.js'
-import { parseDaily, spreadTimes } from './daily.js'
+import { dateStart, localDate, parseDaily, shiftDate, spreadTimes } from './daily.js'
 import { Destinations } from './destinations.js'
 import { PostReader } from './history.js'
 import { preview, xStatus, parseLinks } from './links.js'
@@ -54,6 +54,11 @@ export class Pipeline {
         firstId TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
         secondId TEXT UNIQUE NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
         CHECK(firstId != secondId)
+      );
+      -- The earliest local date an automatic post may go out, chosen with Next day.
+      CREATE TABLE IF NOT EXISTS post_days (
+        postId TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        notBefore TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS deliveries (
         postId TEXT REFERENCES posts(id) ON DELETE CASCADE, botId TEXT REFERENCES bots(id),
@@ -209,6 +214,15 @@ export class Pipeline {
     })
   }
 
+  // Posts sent so far on the workspace's current local date.
+  sentToday() {
+    const {daily} = this.config()
+    if (!daily) return null
+    const today = localDate(daily.timeZone, this.now())
+    return this.db.prepare("SELECT count(*) AS total FROM posts WHERE state='sent' AND completedAt>=? AND completedAt<?")
+      .get(dateStart(daily.timeZone, today), dateStart(daily.timeZone, shiftDate(today, 1))).total
+  }
+
   // Fixed times take priority. Fit automatic items into the gaps, preserving their order.
   reschedule({member, sentTo, resetBuffer = false} = {}) {
     const config = this.config()
@@ -216,9 +230,10 @@ export class Pipeline {
     const gap = buffer * minute
     // A pair occupies one slot, after both undo windows. A follower whose
     // first post is in flight also stays out of unrelated reflows.
-    const queue = this.db.prepare(`SELECT p.id,p.creator,p.manual,p.scheduledAt,pair.secondId,
+    const queue = this.db.prepare(`SELECT p.id,p.creator,p.manual,p.scheduledAt,pair.secondId,day.notBefore,
         CASE WHEN f.id IS NULL THEN p.undoUntil ELSE max(p.undoUntil,f.undoUntil) END AS undoUntil
       FROM posts p LEFT JOIN post_pairs pair ON pair.firstId=p.id LEFT JOIN posts f ON f.id=pair.secondId
+        LEFT JOIN post_days day ON day.postId=p.id
       WHERE p.state='queued' AND NOT EXISTS (SELECT 1 FROM post_pairs WHERE secondId=p.id)
       ORDER BY p.scheduledAt IS NULL,p.scheduledAt,p.rowid`).all()
     // Only the owner's changes may move other people's posts. A member
@@ -232,13 +247,18 @@ export class Pipeline {
       const protectedTime = sentTo && routes.all(post.id,post.secondId).some(d => !sentTo.has(d.botId))
       const preserveExisting = member && (!daily || post.creator !== member.id ||
         routes.all(post.id,post.secondId).some(d => !member.ids.has(d.botId)))
+      // A pair sends two posts from one slot. Both count toward a daily limit.
+      post.weight = post.secondId ? 2 : 1
       if (post.manual || ((preserveExisting || protectedTime) && post.scheduledAt !== null)) {
-        fixed.push(post.scheduledAt)
+        fixed.push({time:post.scheduledAt, weight:post.weight})
       } else auto.push(post)
     }
     const update = this.db.prepare('UPDATE posts SET scheduledAt=? WHERE id IN (?,?)')
     if (daily) {
-      const times = spreadTimes(config,this.now(),auto,fixed)
+      // Posts already sent today use up that day's allowance.
+      const sent = daily.limit ? this.db.prepare("SELECT completedAt FROM posts WHERE state='sent' AND completedAt>=?")
+        .all(this.now() - 2 * 1440 * minute).map(row => row.completedAt) : []
+      const times = spreadTimes(config,this.now(),auto,fixed,sent)
       auto.forEach((post,i) => {
         if (post.scheduledAt !== times[i]) update.run(times[i],post.id,post.secondId)
       })
@@ -252,7 +272,7 @@ export class Pipeline {
     for (const post of auto) {
       if (sentTo && post.scheduledAt !== null) slot = Math.max(slot,post.scheduledAt)
       if (slot < post.undoUntil) slot = roundUp(post.undoUntil)
-      for (const time of fixed) {
+      for (const {time} of fixed) {
         if (time >= slot + gap) break
         if (time > slot - gap) slot = roundUp(time + gap)
       }
@@ -265,6 +285,15 @@ export class Pipeline {
     const row = this.db.prepare('SELECT * FROM posts WHERE id=?').get(id)
     if (!row) fail(404, 'This post is no longer in the pipeline.')
     return parseLinks(row)
+  }
+
+  // Non-secret summary for the activity log.
+  postDetail(id) {
+    const post = this.db.prepare('SELECT url,state,scheduledAt FROM posts WHERE id=?').get(id)
+    // A web link may carry a private sharing token in its path or query.
+    if (post?.url && !xStatus(post.url)) post.url = new URL(post.url).origin
+    const destinations = this.db.prepare(`SELECT b.id,b.platform,b."group" FROM deliveries d JOIN bots b ON d.botId=b.id WHERE d.postId=?`).all(id)
+    return {postId:id,...post,destinations}
   }
 
   // Empty drafts belong to their creator. Shared posts require at least one
@@ -495,8 +524,41 @@ export class Pipeline {
     })
   }
 
-  update(id, { mode, targets, scheduledAt }, scope) {
+  // Next day and Earlier day keep a post automatic. Relay still picks its
+  // minute; it only sets the first local date the post may go out.
+  moveDay(post, day, scope, canManage) {
+    const {daily} = this.config()
+    if (!daily) fail(400, 'Turn on Spread over day to move posts between days.')
+    if (!['next','previous','auto'].includes(day)) fail(400, 'Unknown day option.')
+    const firstId = this.db.prepare('SELECT firstId FROM post_pairs WHERE secondId=?').get(post.id)?.firstId
+    const lead = firstId ? this.post(firstId) : post
+    if (!canManage || (firstId && !this.access(scope,lead,this.db.prepare('SELECT botId FROM deliveries WHERE postId=?').all(lead.id))?.canManage)) {
+      fail(403, 'Access to the entire post is required.')
+    }
+    // Members may move only their own automatic posts, like any other daily reflow.
+    if (!scope.admin && lead.creator !== scope.id) fail(403, 'Only the owner can move other people’s posts between days.')
+    if (lead.state !== 'queued' || lead.manual || lead.scheduledAt === null) {
+      fail(409, 'Only posts with an automatic time can move between days.')
+    }
+    const today = localDate(daily.timeZone, this.now())
+    const current = localDate(daily.timeZone, lead.scheduledAt)
+    let target = day === 'auto' ? null : shiftDate(current, day === 'next' ? 1 : -1)
+    if (target !== null && target <= today) target = null
+    if (target) {
+      this.db.prepare('INSERT INTO post_days(postId,notBefore) VALUES(?,?) ON CONFLICT(postId) DO UPDATE SET notBefore=excluded.notBefore')
+        .run(lead.id,target)
+    } else this.db.prepare('DELETE FROM post_days WHERE postId=?').run(lead.id)
+    this.reschedule({member:scope.admin ? null : scope})
+  }
+
+  update(id, { mode, targets, scheduledAt, day }, scope) {
     const {post,visible,canManage} = this.requireAccess(id,scope)
+    if (day !== undefined) {
+      if (mode !== undefined || targets !== undefined || scheduledAt !== undefined) fail(400, 'Move a post between days on its own.')
+      return this.moveDay(post, day, scope, canManage)
+    }
+    // Any new scheduling decision replaces an earlier day choice.
+    if (mode !== undefined && canManage) this.db.prepare('DELETE FROM post_days WHERE postId=?').run(id)
     if (!canManage && (mode !== undefined || scheduledAt !== undefined || targets === undefined || post.state === 'failed')) {
       fail(403, 'Only destination choices can be changed on this post.')
     }

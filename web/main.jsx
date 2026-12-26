@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Layers3, History, Settings as Cog, LogOut, ChevronDown, Check, X, CircleAlert } from 'lucide-react'
+import { Toaster, toast } from 'sonner'
 import { Picture, Portal, Wordmark, Menu, usePortal } from './shared'
 import { Board } from './Board'
 import { HistoryPage } from './History'
@@ -25,6 +26,10 @@ const pages = [
   ['settings','Settings',Cog,Settings],
 ]
 const demoLogin = import.meta.env.MODE === 'repost' ? null : { username:'Alex', password:'relay-local-demo' }
+// Invitation and reset links are for someone who isn't signed in yet.
+const linkRoute = hash => hash.startsWith('#invite=') || hash.startsWith('#reset=')
+const notify = (message,error=false) => error ? toast.error(message) : toast.success(message)
+const signOut = change => { sessionStorage.setItem('signedOut','1'); change('/logout','POST') }
 
 function Header({ current }) {
   const {data, show, change} = usePortal()
@@ -40,7 +45,7 @@ function Header({ current }) {
         </>}>
           <small>{data.user.admin ? 'Administrator' : 'Member'} · {data.user.username}</small>
           <a href="#settings"><Cog/>Settings</a>
-          <button onClick={() => { sessionStorage.setItem('signedOut','1'); change('/logout','POST') }}><LogOut/>Log out</button>
+          <button onClick={() => signOut(change)}><LogOut/>Log out</button>
         </Menu>
       </div>
     </div>
@@ -62,6 +67,10 @@ function Login() {
         <button disabled={busy} className="button primary">{busy ? 'Please wait…' : data.setup ? 'Create administrator' : 'Sign in'}</button>
         {data.demo && <button type="button" className="button" onClick={() => login(demoLogin)}>Sign in to demo</button>}
       </form>
+      {!data.setup && <details className="forgot">
+        <summary>Forgot your password?</summary>
+        <p>Ask the workspace owner for a reset link. Owners can reset their own login from the server; see the access guide.</p>
+      </details>}
     </section>
   </main>
 }
@@ -79,7 +88,7 @@ function Join({token,onJoined}) {
       <h1>Join Relay</h1>
       {data.user ? <>
         <p>You are signed in as {data.user.username}. Sign out first, or open the invitation in a private browser window.</p>
-        <button className="button" disabled={busy} onClick={()=>{sessionStorage.setItem('signedOut','1');change('/logout','POST')}}>Sign out</button>
+        <button className="button" disabled={busy} onClick={()=>signOut(change)}>Sign out</button>
       </> : <>
         <p>Choose your own username and password. The workspace owner controls which destinations you can manage.</p>
         <form method="post" onSubmit={accept}>
@@ -93,6 +102,66 @@ function Join({token,onJoined}) {
   </main>
 }
 
+function Reset({token,onReset}) {
+  const {data,change,busy,dialogError,clearError} = usePortal()
+  const [mismatch,setMismatch] = useState('')
+  async function save(event) {
+    event.preventDefault()
+    const {password,confirm} = Object.fromEntries(new FormData(event.currentTarget))
+    if (password !== confirm) return setMismatch('The passwords don’t match.')
+    if (await change('/password-reset/redeem','POST',{token,password},'Password reset. You’re signed in.')) onReset()
+  }
+  const edited = () => { setMismatch(''); clearError() }
+  return <main className="auth">
+    <Wordmark/>
+    <section>
+      <h1>Reset your password</h1>
+      {data.user ? <>
+        <p>You are signed in as {data.user.username}. Sign out first, or open the reset link in a private browser window.</p>
+        <button className="button" disabled={busy} onClick={()=>signOut(change)}>Sign out</button>
+      </> : <>
+        <p>Choose a new password for your Relay login. This link works once. Using it signs you out everywhere else.</p>
+        <form method="post" onSubmit={save} onInput={edited}>
+          <label>New password<input name="password" type="password" required minLength="10" maxLength="256" autoComplete="new-password" placeholder="At least 10 characters"/>
+            <small>10 to 256 characters</small></label>
+          <label>Confirm new password<input name="confirm" type="password" required minLength="10" maxLength="256" autoComplete="new-password"/></label>
+          {(mismatch || dialogError) && <p role="alert" className="error">{mismatch || dialogError}</p>}
+          <button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Set new password'}</button>
+        </form>
+      </>}
+      <a className="small-link" href="#pipeline" onClick={clearError}>Back to Relay</a>
+    </section>
+  </main>
+}
+
+// Bring the Needs attention column into view once the board has rendered.
+function review() {
+  // Wait for the route change, which scrolls to the top, before scrolling down.
+  const away = !['','#pipeline'].includes(location.hash)
+  if (away) location.hash = '#pipeline'
+  let tries = 0
+  function find() {
+    const heading = document.getElementById('needs-attention')
+    if (!heading) return tries++ < 60 && setTimeout(find,50)
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches
+    heading.scrollIntoView({block:'start',behavior:smooth ? 'smooth' : 'auto'})
+    heading.focus({preventScroll:true})
+  }
+  away ? setTimeout(find,50) : find()
+}
+
+function announceFailures(posts) {
+  // Failures stay up longer than routine confirmations.
+  const options = {action:{label:'Review',onClick:review},duration:10000}
+  if (posts.length >= 3) return toast.error(posts.length+' posts need attention',{...options,id:'failed:batch'})
+  for (const post of posts) {
+    const failure = post.deliveries?.find(d => d.error)
+    toast.error('Delivery failed · '+(post.handle ? '@'+post.handle : post.authorName || post.url),{
+      ...options, id:'failed:'+post.id, description:failure && (failure.group ? failure.group+' · '+failure.error : failure.error),
+    })
+  }
+}
+
 function App() {
   const [data,setData] = useState(null)
   const [route,setRoute] = useState(location.hash)
@@ -100,17 +169,15 @@ function App() {
   const [dialogError,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const [offline,setOffline] = useState(false)
-  const [toast,setToast] = useState(null)
   const generation = useRef(0)
   const lastScope = useRef('')
-  const timer = useRef(null)
+  // IDs of failed posts on the last board, or null before a baseline exists.
+  const failures = useRef(null)
+  // A Send now request reports its own failure, so its post stays quiet here.
+  const quiet = useRef('')
   const [current,title,,Page] = pages.find(([id]) => '#'+id === route) || pages[0]
   const joining = route.startsWith('#invite=')
-  function notify(message,error=false) {
-    clearTimeout(timer.current)
-    setToast({message,error})
-    timer.current=setTimeout(()=>setToast(null),4200)
-  }
+  const resetting = route.startsWith('#reset=')
   const show = useCallback((type, args={}) => { setModal({type, ...args}); setError('') }, [])
   function close() { if (!busy) {setModal(null);setError('')} }
   async function refresh(initial=false) {
@@ -118,17 +185,24 @@ function App() {
     try {
       const path = location.hash==='#history' ? '/state?view=history' : '/state'
       let state = await request(path)
-      if (initial && state.demo && !state.user && !location.hash.startsWith('#invite=') && !sessionStorage.getItem('signedOut')) {
+      if (initial && state.demo && !state.user && !linkRoute(location.hash) && !sessionStorage.getItem('signedOut')) {
         await request('/login','POST',demoLogin)
         state = await request(path)
       }
       if (version !== generation.current) return
       const scope = state.user ? JSON.stringify([state.user.id, state.user.admin, state.bots.map(b=>b.id)]) : ''
+      if (!state.user || scope !== lastScope.current) failures.current = null
+      // The history view carries no board, so keep the last baseline until the next full refresh.
+      if (state.user && !state.historyOnly) {
+        const failed = state.posts.filter(post => post.state === 'failed')
+        if (failures.current) announceFailures(failed.filter(post => !failures.current.has(post.id) && post.id !== quiet.current))
+        failures.current = new Set(failed.map(post => post.id))
+      }
       if (!state.user || scope !== lastScope.current) {
         setModal(null)
         if (lastScope.current) {
           setError('')
-          setToast(null)
+          toast.dismiss()
         }
       } else {
         setModal(current => {
@@ -150,6 +224,7 @@ function App() {
     if (busy) return
     setBusy(true)
     setError('')
+    quiet.current = path.match(/^\/posts\/([^/]+)\/send-now$/)?.[1] ?? ''
     try {
       const response = await request(path,method,body)
       await refresh()
@@ -166,7 +241,7 @@ function App() {
       if (modal || !data.user) setError(msg)
       else notify(msg,true)
       if ([401,403,404,409].includes(e.status)) await refresh()
-    } finally { setBusy(false) }
+    } finally { setBusy(false); quiet.current = '' }
   }
   async function submit(...args) {
     if (await change(...args)) close()
@@ -186,24 +261,31 @@ function App() {
     document.addEventListener('visibilitychange',visible)
     return () => { clearInterval(id); window.removeEventListener('hashchange', hash); document.removeEventListener('visibilitychange',visible) }
   },[])
-  useEffect(()=> { document.title='Relay · '+(joining ? 'Join workspace' : title) },[title,joining])
+  useEffect(()=> { document.title='Relay · '+(joining ? 'Join workspace' : resetting ? 'Reset password' : title) },[title,joining,resetting])
+  const connected = !offline || !data
+  useEffect(() => {
+    if (connected) toast.dismiss('offline')
+    else toast.error('Connection lost. Retrying…',{id:'offline',duration:Infinity,dismissible:false,closeButton:false})
+  },[connected])
   if (!data) return <div className="loading"><Wordmark/>{offline && <p>Reconnecting to the server…</p>}</div>
+  function enter() {
+    history.replaceState(null,'',location.pathname+location.search+'#pipeline');setRoute('#pipeline');setError('')
+  }
   return <Portal.Provider value={{data,modal,show,close,change,submit,edit,request,busy,dialogError,clearError:()=>setError('')}}>
-    {joining ? <Join token={route.slice('#invite='.length)} onJoined={()=>{
-      history.replaceState(null,'',location.pathname+location.search+'#pipeline');setRoute('#pipeline');setError('')
-    }}/> : data.user ? <>
+    {joining ? <Join token={route.slice('#invite='.length)} onJoined={enter}/>
+      : resetting ? <Reset token={route.slice('#reset='.length)} onReset={enter}/> : data.user ? <>
       <Header current={current}/>
       <main className="container">
         {data.historyOnly && current!=='history' ? <p className="route-loading" role="status">Loading…</p> : <Page key={lastScope.current}/>}
       </main>
       <Modals/>
     </> : <Login/>}
-    {(toast || offline) && <div className="toast" role="status">
-      {toast?.error || offline ? <CircleAlert size={17}/> : <Check size={17}/>}
-      {offline ? 'Connection lost. Retrying…' : toast.message}
-      {!offline && <button title="Dismiss" onClick={() => setToast(null)}><X size={16}/></button>}
-    </div>}
   </Portal.Provider>
 }
 
-createRoot(document.getElementById('root')).render(<App/>)
+createRoot(document.getElementById('root')).render(<>
+  <App/>
+  <Toaster position="bottom-center" theme="light" duration={4200} gap={10} closeButton
+    icons={{success:<Check size={17}/>,error:<CircleAlert size={17}/>,close:<X size={15}/>}}
+    toastOptions={{className:'toast'}} style={{'--width':'min(392px, calc(100vw - 32px))'}}/>
+</>)

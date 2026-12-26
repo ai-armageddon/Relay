@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 const scryptAsync = promisify(scrypt);
 const sessionLifetime = 14 * 24 * 60 * 60 * 1000;
 const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
+const resetLifetime = 24 * 60 * 60 * 1000;
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -64,6 +65,16 @@ export class Accounts {
         bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
         PRIMARY KEY(invite_id, bot_id)
       );
+      CREATE TABLE IF NOT EXISTS password_resets (
+        id TEXT PRIMARY KEY NOT NULL,
+        digest BLOB NOT NULL UNIQUE,
+        user_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at INTEGER,
+        revoked_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id);
       CREATE TABLE IF NOT EXISTS activity (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at INTEGER NOT NULL,
@@ -177,6 +188,122 @@ export class Accounts {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  transaction(write) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = write();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  // Hash before taking the write lock. Callers recheck their preconditions inside it.
+  async passwordSecret(password) {
+    if (!validPassword(password)) fail(400, 'Use 10–256 characters for the password.');
+    const salt = randomBytes(16);
+    return { salt, hash: await hashPassword(password, salt) };
+  }
+
+  // With previous, the write succeeds only if no other change landed while hashing.
+  writePassword(id, { salt, hash }, previous = null) {
+    const result = this.db.prepare(`UPDATE accounts SET salt = ?, password_hash = ?
+      WHERE id = ? AND (? IS NULL OR password_hash = ?)`).run(salt, hash, id, previous, previous);
+    if (!result.changes) fail(previous ? 401 : 404, previous ? 'Your current password is incorrect.' : 'User not found.');
+  }
+
+  revokeSessions(id, except = null) {
+    this.db.prepare('DELETE FROM account_sessions WHERE user_id = ? AND (? IS NULL OR digest <> ?)')
+      .run(id, except && digest(except), except && digest(except));
+  }
+
+  // Leaves grants, deliveries, posts and the extension key untouched.
+  async setPassword(id, password, { keepSession = null, previous = null, audit } = {}) {
+    const secret = await this.passwordSecret(password);
+    this.transaction(() => {
+      this.writePassword(id, secret, previous);
+      this.revokeSessions(id, keepSession);
+      audit?.();
+    });
+  }
+
+  async changePassword(user, session, currentPassword, newPassword) {
+    const account = this.db.prepare('SELECT salt, password_hash FROM accounts WHERE id = ?').get(user.id);
+    if (!account) fail(401, 'Sign in to continue.');
+    const hash = validPassword(currentPassword) ? await hashPassword(currentPassword, account.salt) : null;
+    if (!hash || !timingSafeEqual(hash, account.password_hash)) fail(401, 'Your current password is incorrect.');
+    await this.setPassword(user.id, newPassword, { keepSession: session, previous: account.password_hash,
+      audit: () => this.record(user, 'account.password-changed') });
+  }
+
+  byName(username) {
+    if (!validUsername(username)) return null;
+    return profile(this.db.prepare('SELECT id, username, admin FROM accounts WHERE username = ?').get(username));
+  }
+
+  listResets() {
+    return this.db.prepare(`SELECT id,user_id AS userId,created_at AS createdAt,expires_at AS expiresAt
+      FROM password_resets WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at>?
+      ORDER BY created_at DESC`).all(Date.now());
+  }
+
+  createReset(actor, memberId) {
+    if (!actor.admin || !this.db.prepare('SELECT 1 FROM accounts WHERE id=? AND admin=1').get(actor.id)) fail(403, 'Administrator access required.');
+    const id = randomUUID();
+    const token = randomBytes(32).toString('base64url');
+    const now = Date.now();
+    const expiresAt = now + resetLifetime;
+    return this.transaction(() => {
+      const member = this.db.prepare('SELECT username, admin FROM accounts WHERE id=?').get(memberId);
+      if (!member) fail(404, 'Member not found.');
+      if (member.admin) fail(403, 'Use Change password for your own login.');
+      // Only the newest link for a member can be redeemed.
+      this.db.prepare('UPDATE password_resets SET revoked_at=? WHERE user_id=? AND used_at IS NULL AND revoked_at IS NULL')
+        .run(now,memberId);
+      this.db.prepare('INSERT INTO password_resets(id,digest,user_id,created_at,expires_at) VALUES(?,?,?,?,?)')
+        .run(id,digest(token),memberId,now,expiresAt);
+      this.record(actor,'member.reset-created',{memberId,member:member.username,resetId:id});
+      return {id,token,expiresAt};
+    });
+  }
+
+  revokeReset(actor, memberId) {
+    if (!actor.admin || !this.db.prepare('SELECT 1 FROM accounts WHERE id=? AND admin=1').get(actor.id)) fail(403, 'Administrator access required.');
+    this.transaction(() => {
+      const now = Date.now();
+      const revoked = this.db.prepare(`UPDATE password_resets SET revoked_at=? WHERE user_id=? AND used_at IS NULL
+        AND revoked_at IS NULL AND expires_at>? RETURNING id`).all(now,memberId,now);
+      if (!revoked.length) fail(404, 'No active reset link.');
+      const member = this.db.prepare('SELECT username FROM accounts WHERE id=?').get(memberId)?.username;
+      this.record(actor,'member.reset-revoked',{memberId,member,resetId:revoked[0].id});
+    });
+  }
+
+  async redeemReset(token, password) {
+    const unavailable = () => fail(410, 'This reset link is invalid, expired or already used. Ask the owner for a new one.');
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) unavailable();
+    const find = this.db.prepare(`SELECT r.id AS resetId, a.id, a.username, a.admin FROM password_resets r
+      JOIN accounts a ON a.id=r.user_id WHERE r.digest=? AND r.used_at IS NULL AND r.revoked_at IS NULL
+      AND r.expires_at>? AND a.admin=0`);
+    const tokenDigest = digest(token);
+    if (!find.get(tokenDigest,Date.now())) unavailable();
+    const secret = await this.passwordSecret(password);
+    return this.transaction(() => {
+      const now = Date.now();
+      const reset = find.get(tokenDigest,now);
+      if (!reset) unavailable();
+      this.writePassword(reset.id, secret);
+      this.db.prepare('UPDATE password_resets SET used_at=? WHERE id=?').run(now,reset.resetId);
+      this.revokeSessions(reset.id);
+      const user = profile(reset);
+      const session = this.newSession(user.id);
+      this.record(user,'account.password-reset',{resetId:reset.resetId});
+      return {user,session};
+    });
   }
 
   count() {

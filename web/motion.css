@@ -50,5 +50,4 @@
   dialog[open] { animation:relay-popup 230ms var(--ease-out) }
   dialog[open]::backdrop { animation:relay-fade 170ms ease-out }
   .menu-list { transform-origin:top right; animation:relay-popup 160ms var(--ease-out) }
-  .toast { --rise:12px; animation:relay-enter 260ms var(--ease-out) }
 }

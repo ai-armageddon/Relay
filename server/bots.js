@@ -59,7 +59,7 @@ function providerError(service, status, retryAfter) {
   return new BotError(`${service} did not confirm the request. Check the destination before retrying.`)
 }
 
-async function request(bot, path, body, fetchImpl) {
+async function request(bot, path, body, fetchImpl, { timeout = 12_000, signal } = {}) {
   const discord = bot.platform === 'discord'
   const service = discord ? 'Discord' : 'Telegram'
   const url = discord
@@ -80,7 +80,7 @@ async function request(bot, path, body, fetchImpl) {
       headers,
       body: JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(12_000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
     })
     data = await response.json().catch(() => null)
   } catch {
@@ -90,16 +90,25 @@ async function request(bot, path, body, fetchImpl) {
 
   if (!response.ok || !data || (!discord && data.ok !== true)) {
     const status = response.ok ? data?.error_code : response.status
-    if (path === 'getUpdates' && status === 409) {
-      throw new BotError('Another service is receiving bot updates. Enter the chat ID manually or use a dedicated bot.')
-    }
-    if (path === 'sendMessage' && body?.message_thread_id && (status === 400 || status === 404)) {
-      throw new BotError('Telegram rejected this topic. Check the group, topic ID and posting permissions.')
-    }
     const retryAfter = data?.parameters?.retry_after ?? data?.retry_after ?? response.headers.get('retry-after')
-    throw providerError(service, status, retryAfter)
+    let error
+    if (path === 'getUpdates' && status === 409) {
+      error = new BotError('Another service is receiving bot updates. Enter the chat ID manually or use a dedicated bot.')
+    } else if (path === 'sendMessage' && body?.message_thread_id && (status === 400 || status === 404)) {
+      error = new BotError('Telegram rejected this topic. Check the group, topic ID and posting permissions.')
+    } else error = providerError(service, status, retryAfter)
+    // Only the numeric status is kept. Provider descriptions may echo request details.
+    if (Number.isInteger(status)) error.providerStatus = status
+    throw error
   }
   return discord ? data : data.result
+}
+
+// For the private Telegram inbox: a validated token and an explicit method only.
+export function telegramCall(token, method, body, fetchImpl = fetch, options) {
+  validateTelegramToken(token)
+  if (!['getMe','getWebhookInfo','getUpdates','sendMessage'].includes(method)) throw new BotError('Unsupported Telegram request.')
+  return request({platform:'telegram', token}, method, body, fetchImpl, options)
 }
 
 const supportedChats = new Set(['group','supergroup','channel'])

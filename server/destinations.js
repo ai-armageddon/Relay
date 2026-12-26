@@ -5,14 +5,14 @@ export function fail(status, message) {
   throw Object.assign(new Error(message), {status})
 }
 
-function seal(token, key) {
+export function seal(token, key) {
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', key, iv)
   const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()])
   return Buffer.concat([iv, cipher.getAuthTag(), encrypted])
 }
 
-function unseal(secret, key) {
+export function unseal(secret, key) {
   try {
     const cipher = createDecipheriv('aes-256-gcm', key, secret.subarray(0, 12))
     cipher.setAuthTag(secret.subarray(12, 28))

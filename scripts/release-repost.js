@@ -22,7 +22,7 @@ copyFileSync('web/public/relay.svg',resolve(dist,'relay.svg'))
 copyFileSync('web/public/relay-share-82b62e996df81fdc.webp',resolve(dist,'relay-share-82b62e996df81fdc.webp'))
 copyFileSync('web/public/third-party-notices.txt',resolve(dist,'third-party-notices.txt'))
 packageExtension(resolve(dist,'relay-extension.zip'), origin)
-for (const name of ['accounts','app','bots','daily','destinations','history','links','pipeline','runtime','start']) {
+for (const name of ['accounts','app','bots','daily','destinations','history','inbox','links','pipeline','recover','runtime','start']) {
   copyFileSync('server/'+name+'.js', resolve(stage,'server',name+'.js'))
 }
 const manifest = {

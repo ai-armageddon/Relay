@@ -10,6 +10,7 @@ services:
       RELAY_INITIALIZE: ${RELAY_INITIALIZE:-false}
       RELAY_DELIVERY_ENABLED: ${RELAY_DELIVERY_ENABLED:-false}
       RELAY_MANUAL_ONLY: ${RELAY_MANUAL_ONLY:-false}
+      RELAY_TELEGRAM_INBOX: ${RELAY_TELEGRAM_INBOX:-true}
     stop_grace_period: 120s
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3912/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]

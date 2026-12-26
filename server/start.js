@@ -11,16 +11,17 @@ const { host, port, origin, demo, dir } = options
 for (const asset of ['index.html','relay-extension.zip']) accessSync(new URL('../dist/'+asset, import.meta.url))
 const { db, key } = openState(options)
 const setup = !demo && setupFile(dir)
-const { server, queue, accounts } = await createApp(db, { ...options, key, setup })
+const { server, queue, accounts, inbox } = await createApp(db, { ...options, key, setup })
 let stopping = false
 let stopWorker
+let stopInbox = async () => {}
 
 async function shutdown(failed = false) {
   if (stopping) return
   stopping = true
   if (failed) process.exitCode = 1
   const closed = new Promise(resolve => server.close(resolve))
-  await Promise.all([closed, stopWorker()])
+  await Promise.all([closed, stopWorker(), stopInbox()])
   db.close()
 }
 
@@ -29,6 +30,8 @@ server.listen(port, host, () => {
   if (!accounts.count()) console.log('Initial administrator setup requires the private file ' + setup.path)
   if (!options.deliveryEnabled) console.log('Delivery disabled by server configuration.')
   else if (options.manualOnly) console.log('Manual delivery only. Automatic delivery is off.')
+  if (options.telegramInbox) stopInbox = inbox.start()
+  else if (!demo) console.log('Telegram inbox disabled by server configuration.')
   stopWorker = startWorker(queue, e => {
     console.error('Queue stopped', e.code || e.name)
     void shutdown(true)

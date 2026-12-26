@@ -36,11 +36,13 @@ export function runtime(env, demo = false, existingLocal = false) {
   const manualOnly = !demo && flag(env.RELAY_MANUAL_ONLY)
   const deliveryEnabled = demo || flag(env.RELAY_DELIVERY_ENABLED, !production && !existingLocal && !manualOnly)
   if (production && initialize && deliveryEnabled) throw new Error('Initialize with delivery disabled.')
+  // Polls Telegram only once an owner connects an inbox in Settings.
+  const telegramInbox = !demo && !manualOnly && flag(env.RELAY_TELEGRAM_INBOX, true)
   const trustLoopbackProxy = !demo && flag(env.RELAY_TRUST_LOOPBACK_PROXY)
   if (trustLoopbackProxy && !['127.0.0.1','::1'].includes(host)) {
     throw new Error('Trusting a local proxy requires a loopback listener.')
   }
-  return { production, demo, origin, port, host, dir:resolve(env.DATA_DIR || './data'), initialize, deliveryEnabled, manualOnly, trustLoopbackProxy }
+  return { production, demo, origin, port, host, dir:resolve(env.DATA_DIR || './data'), initialize, deliveryEnabled, manualOnly, trustLoopbackProxy, telegramInbox }
 }
 
 export function openDatabase(filename) {

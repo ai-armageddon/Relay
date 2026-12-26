@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react'
-import { ArrowUpRight, Check, ChevronRight, Copy, History, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, Copy, History, Inbox, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, UserRound, Users } from 'lucide-react'
 import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
 import { MotionLayout } from './MotionLayout'
 import { ScheduleSettings, windowLabel } from './Daily'
@@ -76,6 +76,7 @@ export function Settings() {
         <div><b>{brand(bot.platform)} · {bot.group}</b></div>
       </div>)}
     </section>
+    {admin && data.telegramInbox && <TelegramInbox inbox={data.telegramInbox}/>}
     <section>
       <h2><Puzzle size={19}/>Chrome extension</h2>
       <p><a className="small-link" href="/relay-extension.zip" download>Download the extension</a> and unzip it. In Chrome’s extensions page, enable Developer mode and choose Load unpacked. Select the unzipped folder.</p>
@@ -87,18 +88,32 @@ export function Settings() {
         </div>
       </div>
     </section>
+    <section>
+      <h2><UserRound size={20}/>Your account</h2>
+      <div className="setting-item">
+        <span className="avatar fallback">{data.user.username[0].toUpperCase()}</span>
+        <div><b>{data.user.username}</b><small>{admin ? 'Administrator' : 'Member'}</small></div>
+        <div className="row actions"><button className="button" disabled={data.demo} aria-describedby={data.demo ? 'password-demo' : undefined} onClick={() => show('password')}><KeyRound size={15}/>Change password</button></div>
+      </div>
+      {data.demo && <p id="password-demo">The demo account password can’t be changed.</p>}
+    </section>
     {admin && <section>
       <div className="row between team-heading"><h2><Users size={20}/>Team</h2><div className="row team-buttons"><button onClick={() => show('user')} className="button"><Plus size={16}/>Add login</button><button onClick={() => show('invite')} className="button primary"><Link2 size={16}/>Invite member</button></div></div>
       <p>Choose which destinations each member can see and use in Relay and the Chrome extension. New destinations need a separate grant.</p>
       {data.users.map(user => {
         const groups = data.bots.filter(bot => user.botIds?.includes(bot.id)).map(bot => [brand(bot.platform),bot.name,bot.group].join(' · '))
+        const reset = !user.admin && data.resets?.find(reset => reset.userId === user.id)
         return <div key={user.id} className="setting-item team-row">
           <span className="avatar fallback">{user.username[0].toUpperCase()}</span>
           <div className="team-info"><b>{user.username}</b>
             <small>{user.admin ? 'Administrator · All current and future destinations' : 'Member · '+(groups.join(', ') || 'No destinations')}</small>
+            {reset && <small className="reset-note"><KeyRound size={13}/>Password reset link active until {new Date(reset.expiresAt).toLocaleString()}
+              <button className="small-link" aria-label={'Revoke password reset link for '+user.username} onClick={() => show('confirm',{title:'Revoke reset link?',message:'The link for '+user.username+' will stop working. Their current password stays the same.',path:'/users/'+user.id+'/reset',label:'Revoke'})}>Revoke</button>
+            </small>}
           </div>
           {!user.admin && <div className="row actions">
             <button className="button" aria-label={'Edit access for '+user.username} onClick={() => show('user',{member:user})}>Edit access</button>
+            <button className="button" aria-label={'Reset password for '+user.username} onClick={() => show('reset',{member:user})}>Reset password</button>
             <button className="icon" title={'Remove '+user.username} onClick={() => show('confirm',{title:'Remove '+user.username+'?', message:'Their sessions and extension key will expire immediately. Relay cancels their pending deliveries. Messages already sent or in progress cannot be recalled.',path:'/users/'+user.id,label:'Remove'})}><Trash2 size={17}/></button>
           </div>}
         </div>
@@ -124,8 +139,13 @@ const actionLabels = {
   'post.paired':'Paired two posts','post.unpaired':'Unpaired two posts',
   'post.sent':'Sent a post now','post.send-unconfirmed':'Requested immediate delivery (not fully confirmed)',
   'member.added':'Added a login','member.access-updated':'Changed destination access','member.removed':'Removed a member',
+  'account.password-changed':'Changed their password','account.password-reset':'Reset their password',
+  'member.reset-created':'Created a password reset link','member.reset-revoked':'Revoked a password reset link',
   'settings.updated':'Updated pipeline settings','bot.account-updated':'Updated a bot account',
   'destination.updated':'Updated a destination','destination.connected':'Connected a destination','destination.disconnected':'Disconnected a destination',
+  'telegram-inbox.connected':'Connected the Telegram inbox','telegram-inbox.link-created':'Created a Telegram inbox link',
+  'telegram-inbox.linked':'Linked a Telegram account to the inbox','telegram-inbox.updated':'Changed Telegram inbox settings',
+  'telegram-inbox.disconnected':'Disconnected the Telegram inbox',
 }
 
 function Activity() {
@@ -152,7 +172,7 @@ function Activity() {
       const bot = data.bots.find(bot=>bot.id===detail.botId)
       return <li key={event.id}>
         <div className="row between activity-head"><b>{event.username}</b><time dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleString()}</time></div>
-        <div>{actionLabels[event.action] ?? event.action}{detail.member && ' · '+detail.member}{detail.mode && ' · '+detail.mode}{event.source==='extension' && ' · Chrome extension'}</div>
+        <div>{actionLabels[event.action] ?? event.action}{detail.member && ' · '+detail.member}{detail.mode && ' · '+detail.mode}{event.source==='extension' && ' · Chrome extension'}{event.source==='server' && ' · Server recovery'}{event.source==='telegram' && ' · Telegram inbox'}{detail.bot && ' · @'+detail.bot}{detail.telegram && ' · '+detail.telegram}</div>
         {detail.url && <small>{detail.url}</small>}
         {names?.length>0 && <small>{names.join(', ')}</small>}
         {detail.botId && <small>{bot ? brand(bot.platform)+' · '+bot.group : detail.botId}</small>}
@@ -165,11 +185,10 @@ function Activity() {
 }
 
 function MemberAccess({member,invite=false}) {
-  const {data,submit,change,busy,close} = usePortal()
+  const {data,submit,change,busy} = usePortal()
   const initialIds = member?.botIds ?? []
   const [selectedIds,setSelectedIds] = useState(initialIds)
   const [created,setCreated] = useState(null)
-  const [copied,setCopied] = useState('')
   const botIds = data.bots.filter(bot => selectedIds.includes(bot.id)).map(bot => bot.id)
   const revoking = initialIds.some(id => !botIds.includes(id))
   const current = member && data.users.find(user => user.id === member.id)
@@ -190,18 +209,10 @@ function MemberAccess({member,invite=false}) {
     submit('/users','POST',{...credentials,botIds},'Login added')
   }
 
-  if (created) {
-    const link = location.origin+'/#invite='+created.token
-    return <Dialog title="Invitation ready">
-      <p>Copy and share this link privately. It can be used once and expires {new Date(created.expiresAt).toLocaleString()}. The recipient will choose their username and password.</p>
-      <input aria-label="Invitation link" autoComplete="off" readOnly value={link} onFocus={e=>e.target.select()}/>
-      <small>This is the only time Relay displays the link. Revoke it in Team if you no longer intend to use it.</small>
-      <div className="row between"><button className="button" onClick={async()=>{
-        try {await navigator.clipboard.writeText(link);setCopied('Copied')}
-        catch {setCopied('Select and copy the link above.')}
-      }}><Copy size={16}/>{copied || 'Copy link'}</button><button className="button primary" onClick={close}>Done</button></div>
-    </Dialog>
-  }
+  if (created) return <LinkReady title="Invitation ready" label="Invitation link" link={location.origin+'/#invite='+created.token}
+    note="This is the only time Relay displays the link. Revoke it in Team if you no longer intend to use it.">
+    <p>Copy and share this link privately. It can be used once and expires {new Date(created.expiresAt).toLocaleString()}. The recipient will choose their username and password.</p>
+  </LinkReady>
   return <Dialog title={invite ? 'Invite a member' : member ? 'Edit access for '+member.username : 'Add login'}>
     <form method="post" onSubmit={save}>
       {invite ? <p>The recipient chooses their own login. Select only destinations they should be able to see and manage.</p> : !member && <Credentials/>}
@@ -219,6 +230,66 @@ function MemberAccess({member,invite=false}) {
       {stale ? <p role="alert" className="error">This login or its access changed. Close this dialog and review the current settings.</p>
         : revoking && <p role="status" className="access-warning">Removing access cancels this member’s pending deliveries to the unchecked destinations. Messages already sent or in progress cannot be recalled.</p>}
       <Footer label={invite ? 'Create invitation' : member ? 'Save access':'Add login'} disabled={stale}/>
+    </form>
+  </Dialog>
+}
+
+// A one-time link shown right after it's created, with a copy button.
+function LinkReady({title,label,link,note,children}) {
+  const {close} = usePortal()
+  const [copied,setCopied] = useState('')
+  return <Dialog title={title}>
+    {children}
+    <input aria-label={label} autoComplete="off" readOnly value={link} onFocus={e=>e.target.select()}/>
+    <small>{note}</small>
+    <div className="row between"><button className="button" onClick={async()=>{
+      try {await navigator.clipboard.writeText(link);setCopied('Copied')}
+      catch {setCopied('Select and copy the link above.')}
+    }}><Copy size={16}/>{copied || 'Copy link'}</button><button className="button primary" onClick={close}>Done</button></div>
+  </Dialog>
+}
+
+function ResetPassword({member}) {
+  const {data,change} = usePortal()
+  const [created,setCreated] = useState(null)
+  const active = data.resets?.some(reset => reset.userId === member.id)
+  const current = data.users.find(user => user.id === member.id)
+  if (created) return <LinkReady title="Reset link ready" label="Password reset link" link={location.origin+'/#reset='+created.token}
+    note={'Expires '+new Date(created.expiresAt).toLocaleString()+'. This is the only time Relay displays the link. Revoke it in Team if you no longer need it.'}>
+    <p>Share this link privately. It works once and expires in 24 hours. Using it signs them out everywhere. Their queue, posts and destination access stay as they are.</p>
+  </LinkReady>
+  async function create(event) {
+    event.preventDefault()
+    const result = await change('/users/'+member.id+'/reset','POST')
+    if (result) setCreated(result)
+  }
+  return <Dialog title={'Reset password for '+member.username+'?'}>
+    <form method="post" onSubmit={create}>
+      <p>Relay creates a single-use link for {member.username} to choose a new password. Their current password keeps working until they use it.{active && ' This replaces the reset link you created earlier.'}</p>
+      {(!current || current.admin) && <p role="alert" className="error">This login changed. Close this dialog and review the current settings.</p>}
+      <Footer label="Create reset link" disabled={!current || current.admin}/>
+    </form>
+  </Dialog>
+}
+
+function ChangePassword() {
+  const {data,submit,clearError} = usePortal()
+  const [mismatch,setMismatch] = useState('')
+  function save(event) {
+    event.preventDefault()
+    const {currentPassword,newPassword,confirm} = Object.fromEntries(new FormData(event.currentTarget))
+    if (newPassword !== confirm) return setMismatch('The new passwords don’t match.')
+    submit('/password','POST',{currentPassword,newPassword},'Password changed. Other sessions were signed out.')
+  }
+  return <Dialog title="Change password">
+    <form method="post" onSubmit={save} onInput={() => {setMismatch('');clearError()}}>
+      <input name="username" autoComplete="username" value={data.user.username} readOnly hidden/>
+      <label>Current password<input name="currentPassword" type="password" required maxLength="256" autoComplete="current-password"/></label>
+      <label>New password<input name="newPassword" type="password" required minLength="10" maxLength="256" autoComplete="new-password" placeholder="At least 10 characters"/>
+        <small>10 to 256 characters. Other sessions and devices will be signed out. This one stays signed in.</small></label>
+      <label>Confirm new password<input name="confirm" type="password" required minLength="10" maxLength="256" autoComplete="new-password"/></label>
+      {mismatch && <p role="alert" className="error">{mismatch}</p>}
+      <Footer label="Change password"/>
     </form>
   </Dialog>
 }
@@ -603,6 +674,120 @@ function Bot({accountId}) {
   </Dialog>
 }
 
+const inboxModes = [['hold','Keep on hold for review'],['auto','Add to the queue for my destinations']]
+const linkNote = expiresAt => 'Open it on the phone or computer signed in to your Telegram account. It works once and expires '+new Date(expiresAt).toLocaleString()+'.'
+
+function TelegramInbox({inbox}) {
+  const {show,change,busy} = usePortal()
+  // Show the chosen option while the change is saved, then the server's value.
+  const [pending,setPending] = useState(null)
+  const shown = {mode:inbox.mode,useFxTwitter:inbox.useFxTwitter,...pending}
+  async function save(body) {
+    setPending(body)
+    try { await change('/telegram-inbox','PATCH',body,'Telegram inbox updated') } finally { setPending(null) }
+  }
+  return <section>
+    <div className="between row"><h2><Inbox size={20}/>Telegram inbox</h2>
+      {!inbox.connected && <button className="button" onClick={() => show('inbox')}><Plus size={16}/>Connect bot</button>}
+    </div>
+    <p>Send links to posts on X in a private chat with your own Telegram bot. Only the Telegram account you link can add posts, and only while you’re the administrator. Messages from anyone else are ignored without a reply.</p>
+    {!inbox.enabled && <p className="access-warning">The Telegram inbox is turned off on this server. Set RELAY_TELEGRAM_INBOX=true and restart Relay to read messages.</p>}
+    {inbox.connected && <>
+      <div className="setting-item">
+        <div className="logo telegram"><BrandIcon platform="telegram" size={21}/></div>
+        <div><b>@{inbox.bot}</b>
+          <small>{inbox.linked ? 'Linked to '+inbox.telegramName : 'Not linked yet. Open the link from your Telegram account.'}</small>
+          {inbox.linkExpiresAt && <small>Link active until {new Date(inbox.linkExpiresAt).toLocaleString()}</small>}
+        </div>
+        <div className="row actions">
+          <button className="button" disabled={busy} onClick={() => show('inboxLink')}><Link2 size={15}/>{inbox.linked ? 'Relink' : 'Create link'}</button>
+          <button className="icon" title="Disconnect the Telegram inbox" onClick={() => show('confirm',{title:'Disconnect the Telegram inbox?',
+            message:'Relay stops reading messages sent to @'+inbox.bot+'. Posts already added stay in Relay. Destinations that use this bot stay connected.',
+            path:'/telegram-inbox',label:'Disconnect'})}><Trash2 size={17}/></button>
+        </div>
+      </div>
+      {inbox.status && <p role="alert" className="error">{inbox.status}</p>}
+      <fieldset className="inbox-options" disabled={busy}><legend>New posts from Telegram</legend>
+        {inboxModes.map(([mode,label]) => <label key={mode} className="row check">
+          <input type="radio" name="inbox-mode" checked={shown.mode===mode} onChange={() => save({mode})}/>{label}
+        </label>)}
+        <label className="row check"><input type="checkbox" checked={shown.useFxTwitter} onChange={e => save({useFxTwitter:e.target.checked})}/>Use FXTwitter links</label>
+      </fieldset>
+    </>}
+  </section>
+}
+
+function InboxLinkReady({result,title}) {
+  return <LinkReady title={title} label="Telegram link" link={result.linkUrl} note={linkNote(result.expiresAt)}>
+    <p>Open this link and press <b>Start</b> in Telegram. That links your Telegram account to the inbox. Keep it private: whoever opens it first can add posts as you.</p>
+    <a className="small-link" href={result.linkUrl} target="_blank" rel="noreferrer">Open in Telegram <ArrowUpRight size={15}/></a>
+  </LinkReady>
+}
+
+function ConnectInbox() {
+  const {data,change,busy,clearError} = usePortal()
+  const saved = [...new Map(data.bots.filter(bot => bot.platform === 'telegram' && bot.accountId).map(bot => [bot.accountId,bot])).values()]
+  const [source,setSource] = useState(saved[0]?.accountId ?? 'token')
+  const [mode,setMode] = useState('hold')
+  const [useFxTwitter,setFx] = useState(true)
+  const [dedicated,setDedicated] = useState(false)
+  const [result,setResult] = useState(null)
+  const token = useBotEntry(() => clearError())
+  if (result) return <InboxLinkReady result={result} title="Link your Telegram account"/>
+  async function connect(event) {
+    event.preventDefault()
+    if (busy || !dedicated) return
+    let credential = {accountId:source}
+    if (source === 'token') {
+      const entered = token.read()
+      if (!entered) return
+      credential = {token:entered}
+    }
+    const connected = await change('/telegram-inbox','POST',{...credential,dedicated,mode,useFxTwitter},'Telegram inbox connected')
+    if (connected) setResult(connected)
+  }
+  return <Dialog title="Connect a Telegram inbox">
+    <form method="post" className="inbox-connect" onSubmit={connect}>
+      <p>Use a bot you control. Relay checks it with Telegram without sending a message, then gives you a one-time link to open from your own Telegram account.</p>
+      <fieldset disabled={busy}><legend>Bot</legend>
+        {saved.map(bot => <label key={bot.accountId} className="row check">
+          <input type="radio" name="inbox-source" checked={source===bot.accountId} onChange={() => {setSource(bot.accountId);clearError()}}/>Saved bot @{bot.name}
+        </label>)}
+        <label className="row check"><input type="radio" name="inbox-source" checked={source==='token'} onChange={() => {setSource('token');clearError()}}/>Enter a bot token</label>
+      </fieldset>
+      {source === 'token' && <BotEntry entry={token} label="Bot token" secret placeholder="API token from BotFather"/>}
+      <fieldset disabled={busy}><legend>New posts from Telegram</legend>
+        {inboxModes.map(([value,label]) => <label key={value} className="row check">
+          <input type="radio" name="inbox-new-mode" checked={mode===value} onChange={() => setMode(value)}/>{label}
+        </label>)}
+        <label className="row check"><input type="checkbox" checked={useFxTwitter} onChange={e => setFx(e.target.checked)}/>Use FXTwitter links</label>
+      </fieldset>
+      <p className="access-warning">Relay reads and confirms every update this bot receives, so other apps reading the same bot stop getting messages. <b>Find chat ID</b> won’t work for this bot while the inbox is connected. Group messages are ignored.</p>
+      <label className="row check"><input type="checkbox" required checked={dedicated} disabled={busy} onChange={e => {setDedicated(e.target.checked);clearError()}}/>No other app reads this bot’s updates.</label>
+      <Footer label="Connect inbox" disabled={!dedicated || (source === 'token' && !token.ready)}/>
+    </form>
+  </Dialog>
+}
+
+function InboxLink() {
+  const {data,change} = usePortal()
+  const [result,setResult] = useState(null)
+  const inbox = data.telegramInbox
+  if (result) return <InboxLinkReady result={result} title="New Telegram link"/>
+  async function create(event) {
+    event.preventDefault()
+    const created = await change('/telegram-inbox/link','POST')
+    if (created) setResult(created)
+  }
+  return <Dialog title={inbox?.linked ? 'Link a different Telegram account?' : 'Create a Telegram link?'}>
+    <form method="post" onSubmit={create}>
+      <p>{inbox?.linked ? inbox.telegramName+' stays linked until someone opens the new link. Then only that Telegram account can add posts.' : 'Relay creates a one-time link that replaces any earlier one.'}</p>
+      {!inbox?.connected && <p role="alert" className="error">The Telegram inbox was disconnected. Close this dialog and review the current settings.</p>}
+      <Footer label="Create link" disabled={!inbox?.connected}/>
+    </form>
+  </Dialog>
+}
+
 function KeyDialog() {
   const { change, data, busy, close } = usePortal()
   const [key,setKey] = useState(null)
@@ -650,6 +835,10 @@ export function Modals() {
     case 'preview': return <Dialog title="Post preview"><Details post={modal.post}/></Dialog>
     case 'user': return data.user.admin && !modal.member?.admin && <MemberAccess member={modal.member}/>
     case 'invite': return data.user.admin && <MemberAccess invite/>
+    case 'reset': return data.user.admin && <ResetPassword member={modal.member}/>
+    case 'inbox': return data.user.admin && !data.demo && <ConnectInbox/>
+    case 'inboxLink': return data.user.admin && !data.demo && <InboxLink/>
+    case 'password': return !data.demo && <ChangePassword/>
     case 'buffer': return data.user.admin && <ScheduleSettings spread={modal.spread}/>
     case 'help': return <Dialog title="On hold"><p>Drag a post here to remove its schedule. Turning off its last destination also puts it on hold.</p><p>It stays here until you choose Schedule or drag it back to Scheduled. Changing its destinations alone won’t release it.</p></Dialog>
     case 'demo': return <Dialog title="Local demo"><p>This workspace includes sample posts. Deliveries are simulated and everything resets when you restart the server.</p><p>Start the server with <code>npm start</code> for a persistent portal with real bot connections.</p></Dialog>

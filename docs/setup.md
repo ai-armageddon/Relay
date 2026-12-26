@@ -84,6 +84,19 @@ Use this optional helper only with a bot dedicated to Relay. If another app alre
 
 The administrator’s browser sends the token in a POST body to the owner’s Relay server. The server first checks [getWebhookInfo](https://core.telegram.org/bots/api#getwebhookinfo). Only an explicitly empty webhook URL permits one [getUpdates](https://core.telegram.org/bots/api#getupdates) request for up to 100 pending updates. Relay supplies no offset or update filter, never clears webhooks, and never advances the update queue. Telegram can return message and sender details to the server during this check. Relay discards those fields, stores no discovery results, and returns only distinct eligible chat IDs and types plus a batch-limit indicator. Avoid logging provider request URLs, which can contain the bot token. Never paste the token into a browser URL, a third-party ID finder or a screenshot.
 
+## Telegram inbox
+
+The owner can add posts by sending links to a private Telegram bot, as well as through the portal and Chrome. Only the administrator can set this up, and only one Telegram account can be linked.
+
+1. Create a bot in [@BotFather](https://t.me/BotFather) or use one you already control. Use a **dedicated** bot. Relay reads and confirms every update the bot receives, so another app polling the same bot stops getting its messages. Relay refuses a bot that has a webhook. A bot that also posts to your destinations works, but **Find chat ID** won’t work for it while the inbox is connected.
+2. Open **Settings → Telegram inbox → Connect bot**. Choose a saved Telegram bot or paste a token, decide whether new posts start **on hold** (the default) or go straight into the queue for your destinations, and confirm that no other app reads the bot. Relay checks the bot with `getMe` and `getWebhookInfo` without sending a message, then stores the token encrypted with `bot.key`, like other bot tokens.
+3. Relay shows a one-time `t.me` link, valid for 15 minutes. Open it from your own Telegram account and press **Start**. The bot confirms the link. Whoever opens the link first is linked, so keep it private. **Relink** creates a new one, and the account that opens it replaces the previous one.
+4. Send the bot links to posts on X, up to 10 per message. X, Twitter and FXTwitter links work, including bare `x.com/...` addresses and forwarded messages. With one link, any other text in the message is saved as the post’s text. The bot replies with what it added, what was already in Relay and what it couldn’t use. FXTwitter links are used by default, matching the extension.
+
+Relay ignores, without a reply, every group or channel message, other bots, and any private chat except the linked one. Messages also stop working if the linked Relay login is no longer the administrator. Captures appear in **Team activity** with the source *Telegram inbox*. Problems reading the bot, such as another reader or a revoked token, are shown in Settings, and Relay keeps retrying.
+
+The server polls Telegram only while an inbox is connected. Set `RELAY_TELEGRAM_INBOX=false` to stop polling without removing the configuration. The inbox is always off in the demo and with `RELAY_MANUAL_ONLY=true`. **Disconnect** stops reading the bot and leaves posts and destinations unchanged.
+
 ## Finish safely
 
 - **Check destination** verifies bot identity and destination visibility through provider lookups. **Connect bot** rechecks before saving the encrypted token. Neither action sends a message. Posting permission still matters at delivery time. Outbound provider lookups can occur even with delivery disabled.

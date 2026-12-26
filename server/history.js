@@ -119,6 +119,11 @@ export class PostReader {
     // the same time. Never disclose the existence of a hidden counterpart.
     const posts = active.filter(post=>post.state!=='sent')
     const visible = new Map(posts.map(p=>[p.id,p]))
+    // A post moved with Next day stays on or after this local date.
+    for (const {postId,notBefore} of this.db.prepare(`SELECT d.postId,d.notBefore FROM post_days d
+      JOIN posts p ON p.id=d.postId WHERE p.state='queued'`).iterate()) {
+      if (visible.has(postId)) visible.get(postId).dayChoice = notBefore
+    }
     const followers = new Map()
     for (const {firstId,secondId} of this.db.prepare('SELECT * FROM post_pairs').iterate()) {
       const first = visible.get(firstId), second = visible.get(secondId)

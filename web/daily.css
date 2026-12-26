@@ -52,3 +52,20 @@
 @media(max-width:380px) {
   .schedule-choice svg,.day-preview .avatar { display:none }
 }
+.day-chips { display:flex; gap:8px; margin-top:14px; overflow-x:auto; padding:2px 2px 4px; scrollbar-width:thin }
+.day-chips button { flex:none; display:grid; gap:1px; text-align:left; padding:7px 12px; border:1px solid var(--line); border-radius:11px; background:#fbfaf8; font-size:12.5px; color:#55595d; min-width:104px }
+.day-chips button b { color:#1f2124; font-size:13px; font-weight:620 }
+.day-chips button small { font-size:11.5px; color:#7a7e82 }
+.day-chips button:hover { background:#f6f4f1 }
+.day-chips button[aria-pressed=true] { border-color:#f7a184; background:#fff3ee; box-shadow:0 0 0 3px #ff57231a }
+.day-chips button.full small { color:#b13e19; font-weight:600 }
+.day-moves { flex:none; gap:12px; margin-left:auto }
+.day-moves .small-link { display:inline-flex; align-items:center; gap:3px; font-size:13px; white-space:nowrap }
+.day-moves .small-link:disabled { opacity:.5 }
+.day-counts { display:block; width:100%; order:3; margin-top:2px; color:#6d7175; font-size:12.5px; font-variant-numeric:tabular-nums }
+.optional { font-weight:430; color:#7a7e82; margin-left:4px }
+@media(max-width:600px) {
+  .day-detail { flex-wrap:wrap }
+  .day-moves { order:3; width:100%; justify-content:flex-end; margin:2px 0 0 }
+}
+.day-chips + .day-date { margin-top:9px }

@@ -43,6 +43,7 @@ On first start, normal local mode automatically creates a database, an encryptio
 2. In **Settings → Team → Invite member**, select the destinations the recipient may manage and create a single-use link (expires in seven days). Share it privately; they choose their username and password. Usernames use 3–32 letters, digits, underscores, hyphens or dots; passwords must be 10–256 characters. The owner controls bots, memberships, pause and scheduling, can revoke unused invitations, and can change grants with **Edit access**. Members see only their permitted routes. **Team activity** shows the owner the actions performed by each account.
 3. In **Settings → Destinations**, choose **Connect bot**. Connect additional accounts or add channels, chats and topics under a saved account. New posts default to your permitted destinations. A post without destinations starts on hold.
 4. Each person pairs their own extension using the steps below. Removing a member invalidates their sessions and key. Their saved posts remain in the workspace.
+5. Anyone signed in can use **Change password**, which signs out their other sessions. Relay sends no email. For a member who forgot theirs, the owner creates a single-use **Reset password** link under Team (expires in 24 hours) and shares it privately. Their grants, queued posts and extension key are kept. See [password recovery](docs/access.md#passwords-and-recovery).
 
 ### Connect Chrome
 
@@ -73,6 +74,7 @@ To upgrade, use the matching server and portal build, reload the updated unpacke
 
 - **Discord** — Invite the bot to the server and grant it permission to see and send messages to the chosen channel. Supply its raw bot token and the numeric **channel ID**. A server ID alone does not identify a channel. For threads, grant permission to send messages in threads. See the [Discord Developer Portal](https://discord.com/developers/applications) and [message API](https://docs.discord.com/developers/resources/message#create-message).
 - **Telegram** — Create the bot with [BotFather](https://t.me/BotFather), add it to the destination and grant posting permission. Supply its bot token and a negative numeric group or channel ID, or a public `@username`. Relay saves the resolved chat ID. See the [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).
+- **Telegram inbox** — The owner can also add posts by sending links to a dedicated Telegram bot in a private chat. Connect it in **Settings → Telegram inbox** and open the one-time link from your Telegram account. See [the Telegram inbox guide](docs/setup.md#telegram-inbox).
 
 The portal checks bot identity and destination visibility before saving. It sends no test message. Actual delivery requires posting permissions. Use the pencil beside an account or destination to edit it. Review pending routing changes before saving. Bot credentials belong in the portal only.
 
@@ -86,11 +88,14 @@ As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can 
 
 - Relay spaces automatic posts from the first available minute through the end of the window. A single post uses the first open slot. New captures, undo, holds and removals redistribute the remaining automatic slots. Scheduled posts keep their order. Custom times reserve their minute and held posts stay on hold.
 - Each minute has one automatic slot for a single post or a pair. After closing, or if the window fills up, Relay uses the next day. The window follows the saved time zone across daylight saving changes. Custom times and **Send now** can fall outside the window.
-- Select a timeline mark or use the arrow keys to see the exact time and preview a post. When the queue spans several days, use the day arrows. The timeline uses the saved time zone. Cards use your browser’s local time. Each column shows 25 cards at first, with the rest available on demand.
+- The day chips above the timeline show how many posts go out each day, including custom times. A pair counts as two posts. The owner also sees today’s sent posts. Select a chip to see that day. Select a timeline mark or use the arrow keys to see the exact time and preview a post. The timeline uses the saved time zone. Cards use your browser’s local time. Each column shows 25 cards at first, with the rest available on demand.
+- **Posts per day** in **Edit schedule** is optional. When a day reaches the limit, the rest of the automatic queue moves to the next day, in order. Posts already sent today and custom times count toward it. A pair counts as two and is never split. The chips show each day’s use, such as **3 / 3**.
+- To keep a particular post for later, choose **Next day** in the timeline or in **Post options**. It stays automatic: Relay still picks its minute, on or after that day. The posts behind it move up into the free slot. **Earlier day** undoes the move, if an earlier day has room. Scheduling the post again, holding it or giving it a custom time clears the choice. Members can move only their own automatic posts.
 - **Edit schedule → Post buffer** restores fixed spacing. The previous buffer is saved while the daily schedule is active.
 
 ### Fixed spacing and delivery
 
+- With a post buffer, the Scheduled column shows a count for each day, such as **Today 4 · Tomorrow 2**.
 - New workspaces start with a 5-minute buffer. Existing workspaces keep their saved value. You can set the buffer to 1–10,080 minutes. The first automatic post can go out at the next available minute after the undo period. Changing the buffer recalculates automatic slots. Click the date on a card to set an exact local date and time. Fixed times take priority over the buffer, so two explicitly chosen times can be close together. Every browser displays dates in its own timezone.
 - Colored destination buttons are enabled. Select just one for single-destination delivery. Switching off the last one moves the post to **On hold**. Drag a post there to keep the existing destination choices while clearing its time. On mobile or with a keyboard, use **Post options → Move to On hold**. Held posts stay there until scheduled, even when you change their destinations.
 - Pause stops new sends. A send already in progress can finish. Overdue fixed posts are eligible when the service resumes. Keep the server running for timely delivery.
@@ -125,6 +130,8 @@ PUBLIC_URL=https://relay.example.com docker compose up --build -d
 ```
 
 Compose uses the same initialization and delivery flags. Recreate the container when changing them. It publishes on loopback and stores private state under `/app/data` in the `relay-data` volume. Use `RELAY_PORT` to change its published port. Preserve the volume between releases.
+
+If the owner loses their password, stop Relay and run `npm run recover -- <username>` (or `node server/recover.js <username>`) with the same `NODE_ENV` and `DATA_DIR` as the service. It prompts for a new password and signs out that login. It never creates state and refuses while Relay is running. For Docker Compose, see [password recovery](docs/access.md#passwords-and-recovery).
 
 Back up the whole data directory with the process stopped. It contains the SQLite database, any journal files and `bot.key`, which is required to decrypt saved bot tokens. Keep backups and the directory private. Restore the matching key and database together. Sessions expire after 14 days. The sample account is exclusive to the in-memory demo.
 
