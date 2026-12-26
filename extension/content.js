@@ -153,9 +153,30 @@
     revision++;
     mounted().forEach(render);
     try {
+      // Portal changes may have overtaken this checkmark. Reconcile first.
+      // A click to remove must never add a post or delete its replacement.
+      if (message.type === 'relay.remove') {
+        const snapshot = await send({ type: 'relay.saved', statusIds: [statusId], force: true });
+        if (!Array.isArray(snapshot?.posts)) return;
+        const current = snapshot.posts.find(item => item.statusId === statusId);
+        if (current) saved.set(statusId, current);
+        else saved.delete(statusId);
+        if (current?.id !== message.id) {
+          undoToasts.get(statusId)?.element.remove();
+          undoToasts.delete(statusId);
+          notify(current ? 'This post was saved again. Checkmark updated.' : 'No longer in Relay. Click the plane to add it again.');
+          return;
+        }
+        if (!current.removable || !message.removable) return notify('Review this post in Relay before making changes.');
+      }
       const result = await send(message);
       if (!result) return;
       if (message.type === 'relay.capture') {
+        if (result.existing) {
+          saved.set(statusId, result.existing);
+          notify('Already in your pipeline. Checkmark updated.');
+          return;
+        }
         const { id, undoToken, held } = result;
         saved.set(statusId, { id, removable: true });
         const element = notify(held ? 'Saved on hold' : 'Added to pipeline', 'Undo', () => {
@@ -187,8 +208,7 @@
     if (statusId !== statusIds.get(button)) return attach(article);
     const item = saved.get(statusId);
     if (!item) return change(statusId, { type: 'relay.capture', post: capture(article, match) });
-    if (!item.removable) return notify('Review this post in Relay before making changes.');
-    change(statusId, { type: 'relay.remove', statusId, id: item.id });
+    change(statusId, { type: 'relay.remove', statusId, id: item.id, removable: item.removable });
   }
 
   document.addEventListener('visibilitychange', () => refresh(true));

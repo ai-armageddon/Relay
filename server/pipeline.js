@@ -274,6 +274,14 @@ export class Pipeline {
     return { visible, canManage:visible.length === routes.length }
   }
 
+  // Use the same active/history split as the board. A failure on someone
+  // else's destination must not keep an already delivered link in our queue.
+  activeAccess(scope, post, routes) {
+    const access = this.access(scope,post,routes)
+    if (access && !access.canManage && access.visible.every(d=>d.status==='sent')) return null
+    return access
+  }
+
   list(scope) {
     return this.reader.board(scope).posts
   }
@@ -292,9 +300,8 @@ export class Pipeline {
     }
     const saved = new Map()
     for (const post of posts.values()) {
-      const access = this.access(scope,post,post.routes)
-      // Mixed posts with only confirmed visible routes belong in History.
-      if (!access || (!access.canManage && access.visible.every(d=>d.status==='sent'))) continue
+      const access = this.activeAccess(scope,post,post.routes)
+      if (!access) continue
       const xId = post.url?.match(/\/status\/(\d{1,22})$/)?.[1]
       if (!xId) continue
       // Previously disjoint captures can become visible together after a
@@ -329,8 +336,8 @@ export class Pipeline {
       const statusId = post.url.split('/').pop()
       const samePost = this.db.prepare("SELECT id,creator FROM posts WHERE url LIKE ? AND state!='sent'").all('%/status/' + statusId)
       for (const other of samePost) {
-        const routes = this.db.prepare('SELECT botId FROM deliveries WHERE postId=?').all(other.id)
-        if (this.access(scope,other,routes)) fail(409, 'This post is already in Relay.')
+        const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId=?').all(other.id)
+        if (this.activeAccess(scope,other,routes)) fail(409, 'This post is already in Relay.')
       }
       this.db.prepare("INSERT INTO posts VALUES (?,?,?,?,?,?,?,?,?,?,?,'held',NULL,0,NULL)")
         .run(id, post.url, post.handle, post.authorName, post.text, post.avatarUrl, post.imageUrl, userId, now, digest(token), now + 10_000)
@@ -389,11 +396,16 @@ export class Pipeline {
     }
     if (targets !== undefined) {
       this.validateTargets(targets,scope)
-      // Separate members can capture the same URL for disjoint destinations.
-      // Subsequent routing changes must not create a duplicate for either one.
-      const overlap = this.db.prepare(`SELECT d.botId FROM posts p CROSS JOIN deliveries d ON p.id=d.postId
-        WHERE p.id!=? AND p.url LIKE ? AND p.state!='sent'`).all(id,'%/status/'+post.url.split('/').pop())
-      if (overlap.some(d => targets.includes(d.botId))) fail(409, 'This post is already assigned to that destination.')
+      // Separate captures can coexist for disjoint destinations. Match
+      // the creation check when deciding which assignments are still active.
+      const others = this.db.prepare("SELECT id,creator FROM posts WHERE url LIKE ? AND state!='sent'").all('%/status/'+post.url.split('/').pop())
+      for (const other of others) {
+        if (other.id === id) continue
+        const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId=?').all(other.id)
+        if (this.activeAccess(scope,other,routes) && routes.some(d => targets.includes(d.botId))) {
+          fail(409, 'This post is already assigned to that destination.')
+        }
+      }
       // A target list replaces only visible, unsent selections. Retain the
       // original authorizer for unchanged legs and every confirmed receipt.
       const drop = this.db.prepare("DELETE FROM deliveries WHERE postId=? AND botId=? AND status!='sent'")

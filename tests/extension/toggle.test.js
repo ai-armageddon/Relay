@@ -143,3 +143,36 @@ test('removing from X redistributes the remaining daily schedule',async t=>{
   await owner.remove({id:ids.pop(),statusId:'3'})
   assert.deepEqual(times(),[9,17])
 })
+
+test('portal deletion immediately permits re-adding the same X status, including via FXTwitter',async t=>{
+  const {owner,portal,editor,queue} = await fixture(t)
+  const statusId = '2136518806977798220'
+  for (const actor of [owner,editor]) {
+    const old = (await actor.add(statusId)).post
+    await portal.request('DELETE','posts/'+old.id)
+    assert.deepEqual(await actor.saved(),[])
+    const next = (await actor.add(statusId,{url:'https://fxtwitter.com/news/status/'+statusId})).post
+    assert.notEqual(next.id,old.id)
+    await actor.remove({id:old.id,statusId},409)
+    assert.deepEqual(await actor.saved(),[{id:next.id,statusId,removable:true}])
+    assert.equal(queue.list(queue.scope('owner')).length,1)
+    await portal.request('DELETE','posts/'+next.id)
+  }
+})
+
+test('a shared post visible only in History does not block a new capture after removal',async t=>{
+  const {owner,editor,portal,queue,at,telegram} = await fixture(t)
+  const statusId = '1900000000000000001'
+  const previous = (await owner.add(statusId)).post
+  queue.send = async bot=>{ if (bot.id===telegram) throw new Error('Private destination failed') }
+  at(queue.post(previous.id).scheduledAt)
+  await queue.tick()
+  assert.equal(queue.post(previous.id).state,'failed')
+  assert.deepEqual(queue.list(queue.scope('editor')),[])
+  const saved = (await editor.add(statusId)).post
+  await portal.request('DELETE','posts/'+saved.id)
+  const recaptured = (await editor.add(statusId)).post
+  assert.deepEqual(await editor.saved(),[{id:recaptured.id,statusId,removable:true}])
+  await editor.request('POST','posts',{url:'https://x.com/news/status/'+statusId},409)
+  assert.equal(queue.post(previous.id).state,'failed')
+})

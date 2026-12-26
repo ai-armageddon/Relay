@@ -8,8 +8,9 @@ const validId = id => typeof id === 'string' && /^[a-z0-9_-]{1,128}$/i.test(id);
 let index;
 async function savedPosts(config, { statusIds, force }) {
   if (!Array.isArray(statusIds) || !statusIds.every(validStatus)) throw new Error('Invalid X post IDs.');
-  if (!index || index.portal !== config.portal || index.key !== config.key ||
-      (index.loaded && (force || Date.now() - index.loaded >= 15000))) {
+  // A read started before a portal deletion is stale even if still in flight.
+  if (force || !index || index.portal !== config.portal || index.key !== config.key ||
+      (index.loaded && Date.now() - index.loaded >= 15000)) {
     const entry = { portal: config.portal, key: config.key };
     index = entry;
     entry.promise = request(config, '/api/extension/saved').then(result => {
@@ -56,7 +57,19 @@ async function handle(message) {
   }
   if (message.type === 'relay.capture') {
     const post = config.useFxTwitter === false || typeof message.post?.url !== 'string' ? message.post : { ...message.post, url: message.post.url.replace(/^https:\/\/x\.com\//, 'https://fxtwitter.com/') };
-    const result = await mutate(config, '/api/posts', post);
+    let result;
+    try {
+      result = await mutate(config, '/api/posts', post);
+    } catch (error) {
+      // A competing add or a portal edit can race the click. Only represent
+      // an existing save if Relay still lists it for this account. Never
+      // replay a write on network failures or manufacture an Undo receipt.
+      const statusId = post?.url?.match(/\/status\/(\d{1,22})(?:[/?#]|$)/)?.[1];
+      if (error.status !== 409 || !statusId) throw error;
+      const { posts } = await savedPosts(config, { statusIds: [statusId], force: true });
+      if (posts.length) return { existing: posts[0] };
+      throw new Error('Check the shared pipeline in Relay. If the post was removed, try adding it again.');
+    }
     if (!result?.post?.id || !result.undoToken) throw new Error('Unexpected response from Relay.');
     return { id: result.post.id, held: result.post.state === 'held', undoToken: result.undoToken };
   }

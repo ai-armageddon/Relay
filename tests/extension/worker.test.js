@@ -147,3 +147,49 @@ test('removing uses the exact saved pair, invalidates stale markers and never to
   assert.equal((await send(remove)).error, 'Review the post.');
   assert.equal(calls.mock.callCount(), 4);
 });
+
+test('a forced check after deleting in Relay supersedes even an in-flight snapshot', async t => {
+  config = { portal: 'https://relay.example.com', key: 'force-race' };
+  permitted = true;
+  const item = { id:'old', statusId:'19', removable:true };
+  const lookup = { type:'relay.saved', statusIds:['19'] };
+  const started = Promise.withResolvers(), stale = Promise.withResolvers();
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (calls++ === 0) {
+      started.resolve();
+      await stale.promise;
+      return Response.json({ posts:[item] });
+    }
+    return Response.json({ posts:[] });
+  });
+  const before = send(lookup);
+  await started.promise;
+  const after = send({ ...lookup, force:true });
+  await new Promise(resolve=>setImmediate(resolve));
+  stale.resolve();
+  await before;
+  assert.deepEqual(await after, { posts:[] });
+  assert.deepEqual(await send(lookup), { posts:[] });
+  assert.equal(calls, 2);
+});
+
+test('a capture conflict checks current markers without replaying a write or issuing Undo', async t => {
+  config = { portal: 'https://relay.example.com', key:'conflict' };
+  permitted = true;
+  const existing = { id:'new', statusId:'19', removable:true };
+  let posts = [existing];
+  const methods = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    methods.push(options.method);
+    if (options.method === 'POST') return Response.json({ error:'Already in Relay.' }, { status:409 });
+    assert.equal(url, config.portal + '/api/extension/saved');
+    return Response.json({ posts });
+  });
+  const capture = { type:'relay.capture', post:{ url:'https://x.com/maker/status/19' } };
+  assert.deepEqual(await send(capture), { existing });
+  posts = [];
+  const changed = await send(capture);
+  assert.match(changed.error, /try adding it again/);
+  assert.deepEqual(methods, ['POST','GET','POST','GET']);
+});

@@ -51,7 +51,7 @@ export async function request({ portal, key }, path, body) {
     if (response.status === 401 || response.status === 403) {
       throw new Error('Reconnect Relay with a valid extension key.', { cause: 'setup' });
     }
-    throw new Error(data?.error || 'Relay could not complete this request.');
+    throw Object.assign(new Error(data?.error || 'Relay could not complete this request.'), { status: response.status });
   }
   return data;
 }

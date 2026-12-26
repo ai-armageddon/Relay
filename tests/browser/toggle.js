@@ -6,7 +6,7 @@ async page => {
   const quote = '1900000000000000002'
   const saved = new Map()
   const errors = []
-  let sequence = 0, reject = ''
+  let sequence = 0, reject = '', cached
   const check = (ok,message)=>{if (!ok) throw new Error(message)}
   page.setDefaultTimeout(4000)
   page.on('pageerror',error=>errors.push(error.message))
@@ -14,7 +14,11 @@ async page => {
     ? route.fulfill({path:'tests/extension/feed.html'}) : route.abort())
   await page.exposeFunction('relayMessage',message=>{
     const {type,id,statusId} = message
-    if (type==='relay.saved') return {posts:message.statusIds.filter(key=>saved.has(key)).map(key=>saved.get(key))}
+    if (type==='relay.saved') {
+      if (message.force) cached = undefined
+      const index = cached ?? saved
+      return {posts:message.statusIds.filter(key=>index.has(key)).map(key=>index.get(key))}
+    }
     if (type===reject) return {error:'Rejected '+type}
     if (type==='relay.capture') {
       const key = message.post.url.split('/').pop()
@@ -104,6 +108,30 @@ async page => {
   saved.clear()
   await refresh()
   await add('#quote').waitFor()
+  // A portal delete can happen before the focus refresh or while X is
+  // still open. Clicking a stale check must not remove a replacement.
+  await add('#quote').click()
+  await remove('#quote').waitFor()
+  const expired = saved.get(quote)
+  cached = new Map(saved)
+  saved.delete(quote)
+  await remove('#quote').click()
+  await page.getByText(/No longer in Relay/).waitFor()
+  await add('#quote').waitFor()
+  await add('#quote').click()
+  await remove('#quote').waitFor()
+  check(saved.get(quote)?.id!==expired.id,'Failed to re-add a deleted post')
+  cached = new Map(saved)
+  saved.set(quote,{id:'replacement',statusId:quote,removable:true})
+  await remove('#quote').click()
+  await page.getByText(/saved again/).waitFor()
+  check(saved.get(quote)?.id==='replacement','Deleted a replacement using a stale check')
+  saved.delete(quote)
+  await refresh()
+  await add('#quote').waitFor()
+  await add('#quote').click()
+  await remove('#quote').waitFor()
+  check(saved.has(quote),'Portal removal blocked recapture')
   check(!errors.length,errors.join(', '))
   return 'Capture, undo, removal, failure recovery, reload, duplicate and recycled cards, and quotes passed.'
 }
