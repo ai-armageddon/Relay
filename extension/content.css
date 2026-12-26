@@ -44,7 +44,8 @@
   background: #bf3210;
   box-shadow: 0 0 0 3px #ff603c33;
 }
-.relay-x-actions > .relay-x-button:focus-visible, .relay-x-toast button:focus-visible {
+.relay-x-actions > .relay-x-button:focus-visible, .relay-x-toast button:focus-visible,
+.relay-x-pair :is(button, a):focus-visible {
   outline: 2px solid #ff6c43;
   outline-offset: 1px;
 }
@@ -69,6 +70,25 @@
   white-space: nowrap;
   pointer-events: none;
 }
+.relay-x-pair {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  max-width: calc(100vw - 12px);
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 8px;
+  padding: 14px;
+  border: 1px solid #ffffff30;
+  border-radius: 14px;
+  color: #fff;
+  background: #192028;
+  box-shadow: 0 6px 24px #0003;
+  font: 500 14px/1.4 system-ui, sans-serif;
+}
+.relay-x-pair strong, .relay-x-pair div { grid-column: 1 / -1 }
+.relay-x-pair a { color: inherit; text-decoration: underline; text-underline-offset: 2px }
+.relay-x-pair div { margin: 2px 0 12px; color: #cad2dc; font-size: 13px }
 @media (max-width: 480px) {
   .relay-x-actions { --relay-x-size: 28px }
   .relay-x-button::before { width: 24px; height: 24px }
@@ -99,12 +119,16 @@
   overflow-wrap: anywhere;
   pointer-events: auto;
 }
-.relay-x-toast button {
+.relay-x-toast button, .relay-x-pair button {
   all: unset;
   border-radius: 7px;
   font-weight: 600;
+  text-align: center;
   cursor: pointer;
   padding: 5px 10px;
   background: #ffffff24;
 }
-.relay-x-toast button:hover { background: #ffffff40 }
+.relay-x-toast button:hover, .relay-x-pair button:hover { background: #ffffff40 }
+.relay-x-pair button { padding: 8px 12px; font-size: 13px }
+.relay-x-pair button:last-child { background: #ce3d17 }
+.relay-x-pair button:last-child:hover { background: #b63512 }

@@ -6,6 +6,8 @@
   const statusIds = new WeakMap();
   const saved = new Map();
   const undoToasts = new Map();
+  let pairing;
+  let legacyServer = false;
   let revision = 0;
   let refreshTimer;
   const nativeActions = ['reply','retweet','unretweet','like','unlike','bookmark','removeBookmark','unbookmark']
@@ -124,18 +126,31 @@
   async function refresh(force = false) {
     if (document.hidden || pending.size) return;
     const ids = [...new Set([...mounted().map(button => statusIds.get(button)).filter(Boolean), ...undoToasts.keys()])];
+    if (pairing && !ids.includes(pairing.first.statusId)) ids.push(pairing.first.statusId);
     if (!ids.length) return;
     const version = ++revision;
     let result;
     try {
       result = await chrome.runtime.sendMessage({ type: 'relay.saved', statusIds: ids, force });
     } catch { return; }
-    if (version !== revision || (!result?.setup && !Array.isArray(result?.posts))) return;
+    if (version !== revision || (!result?.setup && !result?.unsupported && !Array.isArray(result?.posts))) return;
+    legacyServer = !!result.unsupported;
     saved.clear();
+    // Older servers accept saves and Undo, but cannot verify checkmarks.
+    // A local marker would get stuck even after removal in the portal.
+    if (legacyServer) {
+      hidePair();
+      mounted().forEach(render);
+      return;
+    }
     for (const item of result.posts || []) saved.set(item.statusId, item);
     for (const [id, toast] of undoToasts) {
       if (saved.get(id)?.id !== toast.id) toast.element.remove();
     }
+    if (pairing && [pairing.first, pairing.second].some(({ id, statusId }) => {
+      const item = saved.get(statusId);
+      return !item?.removable || item.id !== id;
+    })) hidePair();
     mounted().forEach(render);
   }
 
@@ -147,10 +162,11 @@
     }, 100);
   }
 
-  async function change(statusId, message) {
+  async function change(statusId, message, button, keyboard) {
     if (pending.has(statusId)) return;
+    hidePair();
     pending.add(statusId);
-    revision++;
+    const version = ++revision;
     mounted().forEach(render);
     try {
       // Portal changes may have overtaken this checkmark. Reconcile first.
@@ -178,14 +194,18 @@
           return;
         }
         const { id, undoToken, held } = result;
-        saved.set(statusId, { id, removable: true });
-        const element = notify(held ? 'Saved on hold' : 'Added to pipeline', 'Undo', () => {
-          if (saved.get(statusId)?.id === id) change(statusId, { type: 'relay.undo', id, undoToken });
+        if (!legacyServer) saved.set(statusId, { id, removable: true });
+        const confirmation = held ? 'Saved on hold' : 'Added to pipeline';
+        const element = notify(legacyServer ? confirmation + '. Update the Relay server for pairing.' : confirmation, 'Undo', () => {
+          if ((legacyServer ? undoToasts : saved).get(statusId)?.id === id) change(statusId, { type: 'relay.undo', id, undoToken });
         });
         undoToasts.set(statusId, { id, element });
         setTimeout(() => {
           if (undoToasts.get(statusId)?.id === id) undoToasts.delete(statusId);
         }, 5000);
+        if (result.pairCandidate && version === revision && button.isConnected && statusIds.get(button) === statusId) {
+          offerPair(button, statusId, id, result.pairCandidate, keyboard);
+        }
       } else {
         saved.delete(statusId);
         undoToasts.get(statusId)?.element.remove();
@@ -199,7 +219,7 @@
     }
   }
 
-  function toggle(button) {
+  function toggle(button, keyboard) {
     // X recycles articles. Never remove a post based on a stale row or URL.
     const article = button.closest(tweet);
     const match = article && permalink(article);
@@ -207,7 +227,7 @@
     const statusId = match[2];
     if (statusId !== statusIds.get(button)) return attach(article);
     const item = saved.get(statusId);
-    if (!item) return change(statusId, { type: 'relay.capture', post: capture(article, match) });
+    if (!item) return change(statusId, { type: 'relay.capture', post: capture(article, match) }, button, keyboard);
     change(statusId, { type: 'relay.remove', statusId, id: item.id, removable: item.removable });
   }
 
@@ -232,7 +252,79 @@
     return null;
   }
 
-  // Place the tooltip outside the row so X's clipped containers cannot hide it.
+  // Place overlays outside the row so X's clipped containers cannot hide them.
+  function place(button, element, bottom = innerHeight) {
+    const rect = button.getBoundingClientRect();
+    const x = Math.max(6, Math.min(rect.right, innerWidth - 6) - element.offsetWidth);
+    const above = rect.top - element.offsetHeight - 6;
+    const y = above >= 6 ? above : rect.bottom + 6;
+    element.style.left = x + 'px';
+    element.style.top = Math.max(6, Math.min(y, bottom - element.offsetHeight - 6)) + 'px';
+  }
+
+  function hidePair() {
+    if (!pairing) return;
+    const { panel, button, timer } = pairing;
+    pairing = null;
+    clearTimeout(timer);
+    if (panel.querySelector(':focus-visible') && button.isConnected) button.focus({ preventScroll: true });
+    panel.remove();
+  }
+
+  // Both captures already succeeded. Only an explicit choice links them.
+  function offerPair(button, statusId, id, previous, keyboard) {
+    const panel = document.createElement('div');
+    panel.className = 'relay-x-pair';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-labelledby', 'relay-x-pair-title');
+    panel.setAttribute('aria-describedby', 'relay-x-pair-description');
+    panel.addEventListener('keydown', event => {
+      if (['Enter',' '].includes(event.key)) {
+        event.stopPropagation();
+        if (event.repeat) event.preventDefault();
+      }
+    });
+    const title = document.createElement('strong');
+    title.id = 'relay-x-pair-title';
+    const link = document.createElement('a');
+    link.href = 'https://x.com/i/web/status/' + previous.statusId;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    link.textContent = 'previous post';
+    title.append('Pair with ', link, '?');
+    const description = document.createElement('div');
+    description.id = 'relay-x-pair-description';
+    description.textContent = 'Send both back-to-back.';
+    const separate = document.createElement('button');
+    separate.type = 'button';
+    separate.textContent = 'Keep separate';
+    separate.addEventListener('click', hidePair);
+    const pair = document.createElement('button');
+    pair.type = 'button';
+    pair.textContent = 'Pair posts';
+    pair.addEventListener('click', async event => {
+      if (!event.isTrusted || pairing?.panel !== panel) return;
+      hidePair();
+      const result = await send({ type: 'relay.pair', firstId: previous.id, secondId: id });
+      if (result) notify('Posts paired', null, null, 2000);
+      scheduleRefresh();
+    });
+    panel.append(title, description, separate, pair);
+    document.body.append(panel);
+    place(button, panel, document.querySelector('.relay-x-stack').getBoundingClientRect().top);
+    pairing = { panel, button, first: previous, second: { statusId, id }, timer: setTimeout(hidePair, 9000) };
+    if (keyboard && [button, document.body].includes(document.activeElement)) pair.focus({ preventScroll: true });
+  }
+  document.addEventListener('pointerdown', event => {
+    if (pairing && !pairing.panel.contains(event.target)) hidePair();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (pairing && event.key === 'Escape') {
+      event.stopPropagation();
+      hidePair();
+    }
+  }, true);
+
   let tip;
   let tipOwner;
   function hideTip() {
@@ -247,14 +339,18 @@
     tip.setAttribute('aria-hidden', 'true'); // The button already has this name.
     tip.textContent = button.getAttribute('aria-label');
     document.body.append(tip);
-    const rect = button.getBoundingClientRect();
-    const x = Math.max(6, Math.min(rect.right, innerWidth - 6) - tip.offsetWidth);
-    const above = rect.top - tip.offsetHeight - 6;
-    tip.style.left = x + 'px';
-    tip.style.top = (above >= 6 ? above : rect.bottom + 6) + 'px';
+    place(button, tip);
   }
-  window.addEventListener('scroll', hideTip, {capture:true, passive:true});
-  window.addEventListener('resize', hideTip);
+  function repositionOverlays() {
+    hideTip();
+    if (!pairing) return;
+    const { button, panel } = pairing;
+    const rect = button.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= innerHeight) return hidePair();
+    place(button, panel, document.querySelector('.relay-x-stack')?.getBoundingClientRect().top);
+  }
+  window.addEventListener('scroll', repositionOverlays, {capture:true, passive:true});
+  window.addEventListener('resize', repositionOverlays);
 
   function makeButton() {
     const button = document.createElement('button');
@@ -276,7 +372,7 @@
       event.preventDefault();
       event.stopPropagation();
       hideTip();
-      if (event.isTrusted) toggle(button);
+      if (event.isTrusted) toggle(button, event.detail === 0);
     });
     button.addEventListener('keydown', event => {
       if (event.key === 'Escape') hideTip();
@@ -306,6 +402,7 @@
     }
     const statusId = permalink(article)?.[2];
     if (!statusIds.has(button) || statusIds.get(button) !== statusId) {
+      if (pairing?.button === button) hidePair();
       statusIds.set(button, statusId);
       render(button);
       scheduleRefresh();
@@ -323,6 +420,7 @@
   // Process newly mounted posts and action rows without rescanning the feed.
   new MutationObserver(mutations => {
     if (tipOwner && !tipOwner.isConnected) hideTip();
+    if (pairing && !pairing.button.isConnected) hidePair();
     const changed = new Set();
     for (const { target, addedNodes } of mutations) {
       const article = target.closest?.(tweet);

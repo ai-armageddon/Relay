@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { extname, resolve, sep } from 'node:path'
 import { Accounts } from './accounts.js'
 import { Pipeline, fail } from './pipeline.js'
+import { xStatus } from './links.js'
 import { BotError, checkBot, checkIdentity, discoverTelegramChats } from './bots.js'
 import { isIP } from 'node:net'
 
@@ -77,6 +78,8 @@ export async function createApp(db, options) {
     const record = (action, detail) => accounts.record(user,action,detail,isKey ? 'extension' : 'portal')
     const postDetail = id => {
       const post = db.prepare('SELECT url,state,scheduledAt FROM posts WHERE id=?').get(id)
+      // A web link may carry a private sharing token in its path or query.
+      if (post?.url && !xStatus(post.url)) post.url = new URL(post.url).origin
       const destinations = db.prepare(`SELECT b.id,b.platform,b."group" FROM deliveries d JOIN bots b ON d.botId=b.id WHERE d.postId=?`).all(id)
       return {postId:id,...post,destinations}
     }
@@ -85,6 +88,15 @@ export async function createApp(db, options) {
     if (method === 'GET' && path === '/api/extension' && isKey) return { username: user.username }
     if (isKey && method === 'GET' && path === '/api/extension/saved') {
       return {posts:queue.extensionSaved(queue.scope(user.id))}
+    }
+    if (isKey && method === 'POST' && path === '/api/extension/pair') {
+      const {firstId,secondId} = body
+      if (![firstId,secondId].every(id => typeof id==='string' && /^[a-f0-9-]{36}$/.test(id))) {
+        fail(400, 'Invalid post identifiers.')
+      }
+      queue.pair(firstId,secondId,user.id)
+      record('post.paired',{...postDetail(secondId),firstId})
+      return {}
     }
     if (isKey && method === 'POST' && path === '/api/extension/remove') {
       const {id,statusId} = body
@@ -96,9 +108,12 @@ export async function createApp(db, options) {
       return {}
     }
     if (method === 'POST' && user && path === '/api/posts') {
-      const { url, authorName, handle, text, imageUrl, avatarUrl, targets, hold } = body
-      const result = queue.add({ url, authorName, handle, text, imageUrl, avatarUrl, targets, hold }, user.id)
-      record('post.added',postDetail(result.post.id))
+      const { url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith } = body
+      const result = queue.add({ url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith },
+        user.id, isKey ? 'extension' : 'portal')
+      const detail = postDetail(result.post.id)
+      record('post.added',detail)
+      if (pairWith) record('post.paired',{...detail,firstId:pairWith})
       return result
     }
     if (method === 'POST' && user && undo) {
@@ -120,7 +135,7 @@ export async function createApp(db, options) {
       return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
         ...(user.admin && {invites:accounts.listInvites(),activity:accounts.activity()}),
-        ...queue.reader.board(scope),
+        ...queue.reader.board(scope), pairCandidate:queue.pairCandidate(scope,{allowWeb:true})?.id,
         bots: user.admin ? bots : bots.map(({id,platform,group}) => ({id,platform,group})) }
     }
     if (method === 'POST' && ['/api/setup','/api/login','/api/invites/redeem'].includes(path)) {
@@ -191,7 +206,7 @@ export async function createApp(db, options) {
         record('post.removed',detail)
       } else {
         queue.edit(id,body,user.id)
-        record('post.updated',{...postDetail(id),mode:body.mode})
+        record(body.unpair === true ? 'post.unpaired' : 'post.updated',{...postDetail(id),mode:body.mode})
       }
     } else {
       if (!user.admin) fail(403, 'Administrator access required.')

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
 import { DailyTimeline } from './Daily'
-import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, Inbox, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
-import { Author, BrandIcon, Dialog, Menu, Picture, Targets, TimeButton, flip, selected, usePortal, isSample, when, interval, brand, destinationLabel } from './shared'
+import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
+import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
 
 function deliveryBlock(data) {
   if (data.deliveryEnabled !== true) return 'Delivery is disabled on the server.'
@@ -20,7 +20,7 @@ function SendNowButton({post}) {
     if (blocked || busy) return
     // Keep the exact choice made on this card even as the board refreshes.
     const revisions = Object.fromEntries(post.deliveries.map(d=>[d.botId,d.revision ?? 0]))
-    show('sendNow',{post, receipt:{targets, scheduledAt:post.scheduledAt,revisions}})
+    show('sendNow',{post, receipt:{targets, scheduledAt:post.scheduledAt, pairPosition:post.pairPosition, revisions}})
   }
   return <button type="button" className="send-now" disabled={busy || !!blocked}
     aria-haspopup="dialog" aria-describedby={blocked ? 'delivery-block' : undefined}
@@ -43,7 +43,7 @@ export function SendNowDialog({post,receipt}) {
   const active = selected(post)
   const destinations = data.bots.filter(bot=>receipt.targets.includes(bot.id))
   const changed = post.state !== 'queued' || post.canManage !== true || !destinations.length ||
-    post.scheduledAt !== receipt.scheduledAt || active.length !== receipt.targets.length ||
+    post.scheduledAt !== receipt.scheduledAt || post.pairPosition !== receipt.pairPosition || active.length !== receipt.targets.length ||
     destinations.length !== receipt.targets.length || !active.every(id=>receipt.targets.includes(id)) ||
     post.deliveries.some(d=>(d.revision ?? 0)!==receipt.revisions[d.botId])
   const blocked = deliveryBlock(data) || (data.manualOnly && !data.user.admin ? 'Only the owner can send a post in manual mode.' :
@@ -56,7 +56,11 @@ export function SendNowDialog({post,receipt}) {
     {blocked ? <p role="alert" className="error">{blocked}</p> : <>
       <div className="send-summary">
         <Author post={post}/>
-        <p>{post.text || post.url}</p>
+        {post.text && <p>{post.text}</p>}
+        {!isSample(post) && <>
+          <small>{post.links?.length ? 'Relay will send these links in one message.' : 'Relay will send only this link.'}</small>
+          <PostLinks post={post}/>
+        </>}
         <small>Scheduled for {when(receipt.scheduledAt)}</small>
       </div>
       <div>
@@ -65,7 +69,9 @@ export function SendNowDialog({post,receipt}) {
           <li key={bot.id} className={bot.platform}><BrandIcon platform={bot.platform}/>{brand(bot.platform)} · {destinationLabel(bot,data.bots)}</li>
         )}</ul>
       </div>
-      <p>{data.demo ? 'This demo simulates delivery. No messages will be sent.' : 'This sends the post immediately. It won’t be sent again at the scheduled time.'}</p>
+      {post.pairPosition && <p><b>Send now unpairs these posts.</b> Only this post will go out now. The other stays scheduled.</p>}
+      {data.demo ? <p>This demo simulates delivery. No messages will be sent.</p>
+        : !post.pairPosition && <p>This sends the post immediately. It won’t be sent again at the scheduled time.</p>}
       {remaining > 0 && <small role="status">Waiting for the undo window to close ({Math.ceil(remaining / 1000)}s).</small>}
     </>}
     <footer className="form-footer">
@@ -75,6 +81,10 @@ export function SendNowDialog({post,receipt}) {
       </button>
     </footer>
   </Dialog>
+}
+
+function holdMessage(post) {
+  return post.pairPosition ? 'Posts unpaired. This post moved to On hold.' : 'Post moved to On hold'
 }
 
 function PostCard({ post, drag, setDrag }) {
@@ -87,11 +97,11 @@ function PostCard({ post, drag, setDrag }) {
   const movable = managed && !sending && !failed && data.bots.length > 0
   const preview = () => show('preview', {post})
   const schedule = () => show('schedule', {post})
-  const hold = () => edit(post, {mode:'hold'}, 'Post moved to On hold')
+  const hold = () => edit(post, {mode:'hold'}, holdMessage(post))
   function toggle(id) {
     const targets = flip(active,id)
     edit(post, { targets }, !targets.length && !managed ? 'Destination removed.' :
-      !targets.length && !held ? 'No destinations selected. Moved to On hold.' : '')
+      !targets.length && !held ? (post.pairPosition ? holdMessage(post) : 'No destinations selected. Moved to On hold.') : '')
   }
   function start(e) {
     if (e.target.closest('a')) return e.preventDefault()
@@ -108,16 +118,16 @@ function PostCard({ post, drag, setDrag }) {
         <Author post={post} onPreview={preview}/>
         {!sending && <Menu label="Post options" trigger={<Ellipsis size={20}/>}>
           <button onClick={preview}><Eye/>View preview</button>
-          {!isSample(post) && <a href={post.url} target="_blank" rel="noreferrer"><ArrowUpRight/>Open on X</a>}
+          {!isSample(post) && <a href={post.url} target="_blank" rel="noreferrer"><ArrowUpRight/>{openLabel(post)}</a>}
+          {managed && post.pairPosition && <button onClick={()=>edit(post,{unpair:true},'Posts unpaired')}><Unlink2/>Unpair posts</button>}
           {managed && data.bots.length>0 && <button onClick={schedule}><CalendarClock/>{held || failed ? 'Schedule post':'Change schedule'}</button>}
           {managed && !held && <button onClick={hold}><Inbox/>Move to On hold</button>}
-          {managed && <button className="danger" onClick={() => show('confirm',{ post, title:'Remove post?', message:'This post will be removed from Relay. The original post on X will stay up.', path:'/posts/'+post.id, label:'Remove' })}><Trash2/>Remove</button>}
+          {managed && <button className="danger" onClick={() => show('confirm',{ post, title:'Remove post?', message:post.pairPosition
+            ? 'Relay will remove only this post. The other post in the pair stays scheduled.'
+            : 'This removes the post from Relay. The original content stays online.', path:'/posts/'+post.id, label:'Remove' })}><Trash2/>Remove</button>}
         </Menu>}
       </div>
-      <button className="post-body" title="View preview" onClick={preview}>
-        <span className="post-text">{post.text || post.url}</span>
-        {post.imageUrl && <Picture src={post.imageUrl} className="thumbnail" alt="Post attachment"/>}
-      </button>
+      <CardBody post={post} preview={preview}/>
       {failed && <div className="error">{post.deliveries.map(d => d.error && <div key={d.botId}>{d.group} · {d.error}</div>)}</div>}
       <div className="card-footer">
         {sending ? <span className="muted">Sending…</span>
@@ -126,6 +136,9 @@ function PostCard({ post, drag, setDrag }) {
           : held ? <button className="time schedule-held" onClick={schedule}><ArrowLeft size={15}/>Schedule</button>
           : failed ? <button className="time" onClick={schedule}><RotateCw size={15}/>Retry</button>
           : <div className="row"><TimeButton post={post}/>{post.manual && <Pin className="pin" aria-label="Custom time" size={14}/>}</div>}
+        {post.pairPosition && <span className="pair-order" title="Paired posts go out back-to-back in this order.">
+          <Link2 size={14} aria-hidden="true"/>Paired · {post.pairPosition} of 2
+        </span>}
         <Targets active={active} deliveries={post.deliveries} compact={held} onToggle={sending || failed ? null : toggle}/>
         {post.state === 'queued' && managed && <SendNowButton post={post}/>}
       </div>
@@ -146,10 +159,14 @@ function DropArt() {
 // Keep the full queue on the timeline without mounting every card and image.
 function Cards({posts,render}) {
   const [limit,setLimit] = useState(25)
+  // Keep both halves of a pair on the same page.
+  const pageEnd = n => posts[n]?.pairPosition === 2 ? n+1 : Math.min(n,posts.length)
+  const end = pageEnd(limit)
+  const next = pageEnd(end+25)
   return <>
-    {posts.slice(0,limit).map(render)}
-    {posts.length>limit && <button className="button" onClick={()=>setLimit(limit+25)}>
-      Show {Math.min(25,posts.length-limit)} more · {posts.length-limit} remaining
+    {posts.slice(0,end).map(render)}
+    {posts.length>end && <button className="button" onClick={()=>setLimit(next)}>
+      Show {next-end} more · {posts.length-end} remaining
     </button>}
   </>
 }
@@ -180,7 +197,7 @@ export function Board() {
       onDrop(e) {
         e.preventDefault()
         if (!allowed) return
-        if (area === 'hold') edit(drag, {mode:'hold'},'Post moved to On hold')
+        if (area === 'hold') edit(drag, {mode:'hold'},holdMessage(drag))
         else if (selected(drag).length) edit(drag, {mode:'auto'}, 'Post scheduled')
         else show('schedule', {post:drag})
         setOver('')
@@ -215,7 +232,7 @@ export function Board() {
         </div>
         <div className="stack">
           <Cards posts={scheduled} render={card}/>
-          {!scheduled.length && <div className="empty"><CalendarClock/><h3>No posts scheduled</h3><p>Add a post from X or drag a held post here.</p><button className="button" onClick={() => show('add')}><Plus size={16}/>Add post</button></div>}
+          {!scheduled.length && <div className="empty"><CalendarClock/><h3>No posts scheduled</h3><p>Add a link, save a post from X or drag a held post here.</p><button className="button" onClick={() => show('add')}><Plus size={16}/>Add post</button></div>}
         </div>
       </section>
       <section {...zone('hold')}>

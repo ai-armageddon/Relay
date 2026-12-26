@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { linkMessage } from './links.js'
 
 // Only errors written by this adapter are suitable for display. Fetch errors,
 // Telegram URLs and response descriptions may contain credentials.
@@ -246,11 +247,12 @@ export async function checkBot(input, fetchImpl = fetch) {
 
 export async function sendPost(bot, post, fetchImpl = fetch) {
   validateBot(bot)
+  const text = linkMessage(post)
   if (bot.platform === 'discord') {
     // Discord can suppress duplicate creates after a short-lived network failure.
     const nonce = createHash('sha256').update(`${bot.target}/${post.id}`).digest('hex').slice(0, 25)
     const sent = await request(bot, `channels/${bot.target}/messages`, {
-      content: post.url,
+      content: text,
       allowed_mentions: { parse: [] },
       nonce,
       enforce_nonce: true,
@@ -261,7 +263,7 @@ export async function sendPost(bot, post, fetchImpl = fetch) {
   const sent = await request(bot, 'sendMessage', {
     chat_id: bot.target,
     ...(topicId(bot.threadId) != null && {message_thread_id:Number(bot.threadId)}),
-    text: post.url,
+    text,
     link_preview_options: { url: post.url },
   }, fetchImpl)
   if (!sent?.message_id) throw providerError('Telegram')

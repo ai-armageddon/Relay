@@ -39,7 +39,7 @@ async function mutate(config, path, body) {
   }
 }
 
-async function handle(message) {
+async function handle(message, previousCapture) {
   if (message.type === 'relay.options') {
     await chrome.runtime.openOptionsPage();
     return {};
@@ -55,7 +55,17 @@ async function handle(message) {
     if (!result) throw new Error('Unexpected response from Relay.');
     return {};
   }
+  if (message.type === 'relay.pair') {
+    const { firstId, secondId } = message;
+    if (!validId(firstId) || !validId(secondId) || firstId === secondId) throw new Error('Invalid post pair.');
+    const result = await mutate(config, '/api/extension/pair', { firstId, secondId });
+    if (!result) throw new Error('Unexpected response from Relay.');
+    return {};
+  }
   if (message.type === 'relay.capture') {
+    // Preserve click order across tabs even if two requests would reach
+    // the server in reverse order. Keep the connection from this click.
+    if (previousCapture) await previousCapture;
     const post = config.useFxTwitter === false || typeof message.post?.url !== 'string' ? message.post : { ...message.post, url: message.post.url.replace(/^https:\/\/x\.com\//, 'https://fxtwitter.com/') };
     let result;
     try {
@@ -70,8 +80,13 @@ async function handle(message) {
       if (posts.length) return { existing: posts[0] };
       throw new Error('Check the shared pipeline in Relay. If the post was removed, try adding it again.');
     }
-    if (!result?.post?.id || !result.undoToken) throw new Error('Unexpected response from Relay.');
-    return { id: result.post.id, held: result.post.state === 'held', undoToken: result.undoToken };
+    if (!validId(result?.post?.id) || !result.undoToken) throw new Error('Unexpected response from Relay.');
+    const receipt = { id: result.post.id, held: result.post.state === 'held', undoToken: result.undoToken };
+    const previous = result.pairCandidate;
+    if (!receipt.held && validId(previous?.id) && previous.id !== receipt.id && validStatus(previous.statusId)) {
+      receipt.pairCandidate = { id: previous.id, statusId: previous.statusId };
+    }
+    return receipt;
   }
   if (message.type === 'relay.undo' && validId(message.id) && message.undoToken) {
     await mutate(config, `/api/posts/${message.id}/undo`, { undoToken: message.undoToken });
@@ -80,13 +95,21 @@ async function handle(message) {
   throw new Error('Unknown Relay action.');
 }
 
+let captureTail;
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !/^https:\/\/(?:(?:www|mobile)\.)?x\.com\//.test(sender.url)) {
     return;
   }
-  handle(message).then(respond, error => respond({
+  const result = handle(message, message.type === 'relay.capture' ? captureTail : undefined);
+  if (message.type === 'relay.capture') {
+    const settled = result.then(() => {}, () => {});
+    captureTail = settled;
+    settled.then(() => { if (captureTail === settled) captureTail = undefined; });
+  }
+  result.then(respond, error => respond({
     error: error.message,
     setup: error.cause === 'setup',
+    unsupported: error.cause === 'unsupported',
   }));
   return true;
 });

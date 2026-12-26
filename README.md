@@ -2,9 +2,9 @@
 
 <img src="extension/relay.png" alt="Relay logo" width="96">
 
-**Capture X posts and queue them for Discord and Telegram.**
+**Queue X posts and web links for Discord and Telegram.**
 
-Relay is a Chrome extension and a self-hosted queue for sharing X posts to Discord and Telegram. One Node process serves the portal and delivers scheduled messages. Chrome can be closed after a post is saved.
+Save posts from X with the Chrome extension or add web links in the self-hosted Relay portal. One Node process serves the portal and delivers scheduled messages. Chrome can be closed after a post is saved.
 
 See the [setup guide](docs/setup.md) for Docker Compose, portable releases, bot accounts and Telegram topics. The [access guide](docs/access.md) covers member permissions and upgrading an existing workspace.
 
@@ -48,13 +48,26 @@ On first start, normal local mode automatically creates a database, an encryptio
 
 1. In Relay **Settings → Chrome extension**, download the ZIP and extract it. You can also use this repository’s [extension](extension) directory directly.
 2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked** and select the folder containing `manifest.json`.
-3. In the portal, click **Create key → Generate key**. Copy the key while it is visible. It can add posts, check your active post IDs and remove your pending posts. It has no access to post text, other members’ captures, History or settings through the portal API. Replacing it revokes the old key.
+3. In the portal, click **Create key → Generate key**. Copy the key while it is visible. It can add X posts, pair recent captures, check your active X post IDs and remove your pending X posts. It has no access to post text, other members’ captures, History or settings through the portal API. Replacing it revokes the old key.
 4. In Chrome, open **Relay for X → Details → Extension options**. Enter the portal URL shown in Settings and paste the key. Choose **Test & save** and allow access to that portal when prompted. The extension accepts local HTTP on localhost or 127.0.0.1, and HTTPS elsewhere. Use the origin without a subpath.
 5. Reload X tabs. Hover over or focus the orange paper plane immediately after Share at the right end of each post’s action row for **Add to pipeline**. Click once to capture the post. The orange plane turns into a green checkmark once Relay confirms the save. Click the checkmark to remove your queued or held post, then click the plane again to add it back. **Undo** is also available for five seconds. Relay delays delivery for at least ten seconds after receipt.
 
 The checkmark follows your own active posts across page reloads. It includes posts you added in the portal and matches X and FXTwitter links by status ID. A visible X tab refreshes on focus and periodically, so a delivered or removed post returns to orange. Posts already sending, failed, partially delivered or outside your control require review in Relay. Removing a post does not recall any message or change the original on X. Update both the portal and the extension to use the toggle.
 
-Only X pages get the send icon. The extension matches post IDs locally without uploading your feed. When you save a post, the extension captures its visible text, author, link, avatar and first available image or video poster. Expand long posts before capturing. Preview images are loaded directly from X’s image host and may later become unavailable. Click the preview to expand it or use the arrow to open the original on X. The built-in demo samples open local previews. Manual **Add post** accepts a link and optional text and does not fetch the post from X.
+Only X pages get the send icon. The extension matches post IDs locally without uploading your feed. When you save a post, the extension captures its visible text, author, link, avatar and first available image or video poster. Expand long posts before capturing. Preview images are loaded directly from X’s image host and may later become unavailable. Click the preview to expand it or use the arrow to open the original on X. The built-in demo samples open local previews.
+
+### Add web links and pair related posts
+
+For **one message with several links**, open **Pipeline → Add post**. Paste or drop full HTTP or HTTPS URLs into the form, one per line. Put the main link first, then add supporting links such as a GitHub repository or documentation. Relay sends them in order in one message, up to 2,000 characters including line breaks. Telegram uses the first URL for its preview. The optional preview note stays in Relay. Relay does not fetch the linked pages.
+
+For **two messages back-to-back**, add the second post within five minutes of your previous post. Both must still be queued on the automatic schedule with the same destinations. A first post can go out before the five minutes are up.
+
+- On X, click the second paper plane as usual. Choose **Pair posts** beside the new checkmark. Select **Keep separate** or dismiss the prompt to leave both saves independent.
+- For a follow-up from another site, save the demo on X, open **Add post** in Relay, paste the GitHub URL and check **Pair with previous post** before saving. The checkbox links to the previous post so you can verify the match.
+- The cards show the order. **Spread over day** and **Post buffer** give the pair one slot. Relay sends the first post to its selected destinations and then the second to its own selections. If delivery of the first fails, the follow-up goes to **On hold** for review.
+- Use **Post options → Unpair posts** to restore separate automatic times. Removing, holding, individually rescheduling or using **Send now** on either post also separates them. **Send now** sends only the post you confirm.
+
+To upgrade, use the matching server and portal build, reload the updated unpacked extension in Chrome and refresh your X tabs. Your current extension key still works.
 
 ### Connect bot accounts
 
@@ -72,7 +85,7 @@ See [routing and immediate delivery](docs/routing.md) for Telegram topic links, 
 As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can also open **Settings → Automatic schedule**. Pick a start and end time on the same day and confirm the time zone. **Save schedule** applies the window to automatic posts already in the queue and to future captures from the portal or Chrome.
 
 - Relay spaces automatic posts from the first available minute through the end of the window. A single post uses the first open slot. New captures, undo, holds and removals redistribute the remaining automatic slots. Scheduled posts keep their order. Custom times reserve their minute and held posts stay on hold.
-- Each minute can hold one automatic post. After closing, or if the window fills up, Relay uses the next day. The window follows the saved time zone across daylight saving changes. Custom times and **Send now** can fall outside the window.
+- Each minute has one automatic slot for a single post or a pair. After closing, or if the window fills up, Relay uses the next day. The window follows the saved time zone across daylight saving changes. Custom times and **Send now** can fall outside the window.
 - Select a timeline mark or use the arrow keys to see the exact time and preview a post. When the queue spans several days, use the day arrows. The timeline uses the saved time zone. Cards use your browser’s local time. Each column shows 25 cards at first, with the rest available on demand.
 - **Edit schedule → Post buffer** restores fixed spacing. The previous buffer is saved while the daily schedule is active.
 
@@ -81,12 +94,12 @@ As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can 
 - New workspaces start with a 5-minute buffer. Existing workspaces keep their saved value. You can set the buffer to 1–10,080 minutes. The first automatic post can go out at the next available minute after the undo period. Changing the buffer recalculates automatic slots. Click the date on a card to set an exact local date and time. Fixed times take priority over the buffer, so two explicitly chosen times can be close together. Every browser displays dates in its own timezone.
 - Colored destination buttons are enabled. Select just one for single-destination delivery. Switching off the last one moves the post to **On hold**. Drag a post there to keep the existing destination choices while clearing its time. On mobile or with a keyboard, use **Post options → Move to On hold**. Held posts stay there until scheduled, even when you change their destinations.
 - Pause stops new sends. A send already in progress can finish. Overdue fixed posts are eligible when the service resumes. Keep the server running for timely delivery.
-- The extension uses FXTwitter links by default. The bots send only the post link to Discord and Telegram, allowing the destination to render its own link preview. Disable **Use FXTwitter links** in the extension options to send only the original X link instead. Captured author and text remain available in the pipeline. Relay does not download or re-upload media.
+- The extension uses FXTwitter links by default. Disable **Use FXTwitter links** in the extension options to send the original X link. The bots send only the links in each post. Captured author and text remain available in the pipeline. Relay does not download or re-upload media.
 - **Needs attention** shows failed deliveries. Check the group first if the provider did not confirm a send, then choose **Retry**. Confirmed targets are skipped on retry. Fully delivered posts appear in **History**. Undo and removal cannot recall messages that reached a provider.
 
 ### History
 
-History opens with the 25 most recent delivered posts you can access. **Load more** fetches the next 25. Search by author, handle, text or URL to find older posts without first loading earlier pages. When new results arrive while you’re searching or browsing older posts, choose **Refresh results** to return to the latest matches.
+History opens with the 25 most recent delivered posts you can access. **Load more** fetches the next 25. Search by author, handle, text or any URL in a post, including supplemental links. When new results arrive while you’re searching or browsing older posts, choose **Refresh results** to return to the latest matches.
 
 The first startup after upgrading indexes the archive, which can take extra time and disk space for large workspaces. Searches of at least three characters use the full-text index on standard Node builds. Shorter searches can scan the archive. The regular pipeline refresh excludes delivered posts. While History is open, Relay checks for access changes and new deliveries without downloading the active queue.
 

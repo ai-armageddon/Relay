@@ -4,42 +4,21 @@ import { Accounts } from './accounts.js'
 import { parseDaily, spreadTimes } from './daily.js'
 import { Destinations } from './destinations.js'
 import { PostReader } from './history.js'
+import { preview, xStatus, parseLinks } from './links.js'
 
 export function fail(status, message) {
   throw Object.assign(new Error(message), { status })
 }
 
 const minute = 60_000
+const pairWindow = 5 * minute
 const digest = token => createHash('sha256').update(token).digest('hex')
 const roundUp = value => Math.ceil(value / minute) * minute
-
-function preview(input) {
-  let url
-  try { url = new URL(input.url) } catch { fail(400, 'Paste a link to a post on X.') }
-  const match = url.pathname.match(/^\/(\w{1,15}|i\/web)\/status\/(\d{1,22})(?:\/|$)/)
-  if (!/^https?:$/.test(url.protocol) || (!/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.hostname) && url.hostname !== 'fxtwitter.com') || !match) {
-    fail(400, 'Use an X post URL like https://x.com/name/status/123.')
-  }
-  const clean = (str, max) => typeof str === 'string' ? str.trim().slice(0, max) : ''
-  const media = value => {
-    try {
-      const src = new URL(value)
-      if (src.origin === 'https://pbs.twimg.com' && !src.username && !src.password && src.href.length <= 2048) return src.href
-    } catch {}
-    return ''
-  }
-  const fallback = typeof input.handle === 'string' && /^\w{1,15}$/.test(input.handle) ? input.handle : ''
-  const handle = ['i', 'i/web'].includes(match[1]) ? fallback : match[1]
-  return {
-    url: 'https://' + (url.hostname === 'fxtwitter.com' ? 'fxtwitter.com/' : 'x.com/') + match[1] + '/status/' + match[2],
-    authorName: clean(input.authorName, 120), handle, text: clean(input.text, 26000),
-    imageUrl: media(input.imageUrl), avatarUrl: media(input.avatarUrl),
-  }
-}
 
 export class Pipeline {
   constructor(db, { key, accounts = new Accounts(db), demo = false, deliveryEnabled = true, manualOnly = false, now = Date.now, send = sendPost, check = checkBot, checkIdentity }) {
     this.db = db
+    this.pairOffers = new Map()
     this.accounts = accounts
     this.key = key
     this.demo = demo
@@ -70,6 +49,12 @@ export class Pipeline {
       );
       CREATE INDEX IF NOT EXISTS queue ON posts(state, scheduledAt);
       CREATE INDEX IF NOT EXISTS active_captures ON posts(creator,id,url,state) WHERE state!='sent';
+      CREATE INDEX IF NOT EXISTS recent_captures ON posts(creator,createdAt);
+      CREATE TABLE IF NOT EXISTS post_pairs (
+        firstId TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        secondId TEXT UNIQUE NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        CHECK(firstId != secondId)
+      );
       CREATE TABLE IF NOT EXISTS deliveries (
         postId TEXT REFERENCES posts(id) ON DELETE CASCADE, botId TEXT REFERENCES bots(id),
         status TEXT, error TEXT, authorizedBy TEXT, PRIMARY KEY(postId, botId)
@@ -78,6 +63,9 @@ export class Pipeline {
     this.atomic(() => {
       if (!db.prepare('PRAGMA table_info(settings)').all().some(column => column.name === 'daily')) {
         db.exec('ALTER TABLE settings ADD COLUMN daily TEXT')
+      }
+      if (!db.prepare('PRAGMA table_info(posts)').all().some(column => column.name === 'links')) {
+        db.exec('ALTER TABLE posts ADD COLUMN links TEXT')
       }
       this.destinations.migrate()
       this.reader = new PostReader(this)
@@ -108,6 +96,11 @@ export class Pipeline {
       db.exec(`UPDATE deliveries SET status='failed', error='Server restarted during delivery. Check the group before retrying.'
         WHERE status='sending'`)
       const interrupted = db.prepare("UPDATE posts SET state='failed',scheduledAt=NULL WHERE state='sending'").run()
+      // Never dispatch a follow-up on its own after an uncertain first send.
+      if (completed.changes || interrupted.changes) {
+        for (const {firstId} of db.prepare(`SELECT firstId FROM post_pairs
+          JOIN posts ON id=firstId WHERE state!='queued'`).all()) this.finishPair(firstId)
+      }
       this.cancelRevoked()
       if (completed.changes || interrupted.changes) {
         db.prepare('UPDATE settings SET lastRun=?').run(now())
@@ -188,7 +181,10 @@ export class Pipeline {
     for (const id of new Set(removed.map(row => row.postId))) {
       this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(id)
       const {state} = this.post(id)
-      if (state !== 'sending' && this.settleIfEmpty(id) && state === 'queued') changed = true
+      if (state !== 'sending' && this.settleIfEmpty(id) && state === 'queued') {
+        this.unlink(id)
+        changed = true
+      }
     }
     if (changed && this.config().daily) this.reschedule()
   }
@@ -218,27 +214,33 @@ export class Pipeline {
     const config = this.config()
     const { buffer, lastRun, daily } = config
     const gap = buffer * minute
-    const queue = this.db.prepare("SELECT id,creator,manual,scheduledAt,undoUntil FROM posts WHERE state='queued' ORDER BY scheduledAt IS NULL, scheduledAt, rowid").all()
+    // A pair occupies one slot, after both undo windows. A follower whose
+    // first post is in flight also stays out of unrelated reflows.
+    const queue = this.db.prepare(`SELECT p.id,p.creator,p.manual,p.scheduledAt,pair.secondId,
+        CASE WHEN f.id IS NULL THEN p.undoUntil ELSE max(p.undoUntil,f.undoUntil) END AS undoUntil
+      FROM posts p LEFT JOIN post_pairs pair ON pair.firstId=p.id LEFT JOIN posts f ON f.id=pair.secondId
+      WHERE p.state='queued' AND NOT EXISTS (SELECT 1 FROM post_pairs WHERE secondId=p.id)
+      ORDER BY p.scheduledAt IS NULL,p.scheduledAt,p.rowid`).all()
     // Only the owner's changes may move other people's posts. A member
     // can redistribute their own fully managed automatic posts in daily mode.
     const fixed = []
     const auto = []
-    const routes = this.db.prepare('SELECT botId FROM deliveries WHERE postId=?')
+    const routes = this.db.prepare('SELECT botId FROM deliveries WHERE postId IN (?,?)')
     for (const post of queue) {
       // Member-triggered delivery drift can be corrected only on routes that
       // were actually sent. Keep other queues' reserved slots in place.
-      const protectedTime = sentTo && routes.all(post.id).some(d => !sentTo.has(d.botId))
+      const protectedTime = sentTo && routes.all(post.id,post.secondId).some(d => !sentTo.has(d.botId))
       const preserveExisting = member && (!daily || post.creator !== member.id ||
-        routes.all(post.id).some(d => !member.ids.has(d.botId)))
+        routes.all(post.id,post.secondId).some(d => !member.ids.has(d.botId)))
       if (post.manual || ((preserveExisting || protectedTime) && post.scheduledAt !== null)) {
         fixed.push(post.scheduledAt)
       } else auto.push(post)
     }
-    const update = this.db.prepare('UPDATE posts SET scheduledAt=? WHERE id=?')
+    const update = this.db.prepare('UPDATE posts SET scheduledAt=? WHERE id IN (?,?)')
     if (daily) {
       const times = spreadTimes(config,this.now(),auto,fixed)
       auto.forEach((post,i) => {
-        if (post.scheduledAt !== times[i]) update.run(times[i],post.id)
+        if (post.scheduledAt !== times[i]) update.run(times[i],post.id,post.secondId)
       })
       return
     }
@@ -254,7 +256,7 @@ export class Pipeline {
         if (time >= slot + gap) break
         if (time > slot - gap) slot = roundUp(time + gap)
       }
-      update.run(slot, post.id)
+      update.run(slot, post.id, post.secondId)
       slot += gap
     }
   }
@@ -262,7 +264,7 @@ export class Pipeline {
   post(id) {
     const row = this.db.prepare('SELECT * FROM posts WHERE id=?').get(id)
     if (!row) fail(404, 'This post is no longer in the pipeline.')
-    return row
+    return parseLinks(row)
   }
 
   // Empty drafts belong to their creator. Shared posts require at least one
@@ -302,7 +304,7 @@ export class Pipeline {
     for (const post of posts.values()) {
       const access = this.activeAccess(scope,post,post.routes)
       if (!access) continue
-      const xId = post.url?.match(/\/status\/(\d{1,22})$/)?.[1]
+      const xId = xStatus(post.url)
       if (!xId) continue
       // Previously disjoint captures can become visible together after a
       // grant change. Do not choose one of them for removal on the user's behalf.
@@ -317,6 +319,79 @@ export class Pipeline {
     return [...saved.values()]
   }
 
+  // The portal can offer the most recent post before creation. Once the
+  // next post exists, recheck the exact two latest captures in one transaction.
+  pairCandidate(scope, {secondId,allowWeb = false} = {}) {
+    if (this.manualOnly) return
+    const count = secondId ? 2 : 1
+    const recent = this.db.prepare(`SELECT id,url,state,manual,createdAt,undoHash,scheduledAt FROM posts
+      WHERE creator=? ORDER BY createdAt DESC,rowid DESC LIMIT ?`).all(scope.id,count)
+    const first = recent.at(-1)
+    if (recent.length !== count || (secondId && recent[0].id !== secondId) ||
+        recent[0].createdAt - first.createdAt > pairWindow || this.now() - recent[0].createdAt > pairWindow) return
+    const paired = this.db.prepare('SELECT 1 FROM post_pairs WHERE firstId=? OR secondId=?')
+    const routes = this.db.prepare('SELECT botId,status,authorizedBy FROM deliveries WHERE postId=? ORDER BY botId')
+    let targets
+    for (const p of recent) {
+      if (p.state !== 'queued' || p.manual || !p.undoHash || (!allowWeb && !xStatus(p.url)) || paired.get(p.id,p.id)) return
+      const current = routes.all(p.id)
+      if (!current.length || current.some(d=>d.status!=='pending' || d.authorizedBy!==scope.id || !scope.ids.has(d.botId))) return
+      if (targets && (targets.length !== current.length || current.some((d,i)=>d.botId !== targets[i].botId))) return
+      targets = current
+    }
+    return {id:first.id,statusId:xStatus(first.url),scheduledAt:first.scheduledAt}
+  }
+
+  pair(firstId, secondId, userId) {
+    this.atomic(() => this.#link(firstId,secondId,this.scope(userId),false))
+  }
+
+  #link(firstId, secondId, scope, allowWeb) {
+    const first = this.pairCandidate(scope,{secondId,allowWeb})
+    if (!first || first.id !== firstId) fail(409, 'These posts can no longer be paired. Check the pipeline in Relay.')
+    const second = this.post(secondId)
+    this.db.prepare('INSERT INTO post_pairs(firstId,secondId) VALUES(?,?)').run(firstId,secondId)
+    // Member captures in buffer mode cannot move other reserved times.
+    // Use the later reservation if the first falls in the second undo window.
+    const later = !scope.admin && !this.config().daily && first.scheduledAt < second.undoUntil
+    this.db.prepare('UPDATE posts SET scheduledAt=? WHERE id=?')
+      .run(later ? second.scheduledAt : first.scheduledAt,later ? firstId : secondId)
+    this.reschedule({member:scope.admin ? null : scope})
+  }
+
+  visiblePair(id, scope) {
+    const pair = this.db.prepare('SELECT * FROM post_pairs WHERE firstId=? OR secondId=?').get(id,id)
+    if (!pair) return
+    const position = pair.firstId === id ? 1 : 2
+    const other = this.post(position === 1 ? pair.secondId : pair.firstId)
+    const routes = this.db.prepare('SELECT botId FROM deliveries WHERE postId=?').all(other.id)
+    const access = this.access(scope,other,routes)
+    if (access) return {...pair,position,canManageOther:access.canManage}
+  }
+
+  unlink(id) {
+    this.db.prepare('DELETE FROM post_pairs WHERE firstId=? OR secondId=?').run(id,id)
+  }
+
+  finishPair(firstId) {
+    const pair = this.db.prepare('DELETE FROM post_pairs WHERE firstId=? RETURNING secondId').get(firstId)
+    if (!pair) return
+    const second = this.post(pair.secondId)
+    if (second.state !== 'queued') return
+    if (this.post(firstId).state === 'sent') return second
+    // A link without its preceding demo could be misleading. Leave it
+    // available for explicit review when the first delivery was uncertain.
+    this.db.prepare("UPDATE posts SET state='held',scheduledAt=NULL WHERE id=?").run(second.id)
+  }
+
+  // A non-X URL can also end in /status/123. Only X aliases share an ID.
+  matchingPosts(url) {
+    const statusId = xStatus(url)
+    const rows = this.db.prepare(`SELECT id,creator,url FROM posts
+      WHERE state!='sent' AND url ${statusId ? 'LIKE' : '='} ?`).all(statusId ? '%/status/'+statusId : url)
+    return statusId ? rows.filter(row => xStatus(row.url) === statusId) : rows
+  }
+
   validateTargets(targets, scope) {
     if (!Array.isArray(targets) || new Set(targets).size !== targets.length ||
         !targets.every(id => typeof id === 'string' && scope.ids.has(id))) {
@@ -324,26 +399,43 @@ export class Pipeline {
     }
   }
 
-  add(input, userId) {
+  add(input, userId, source) {
+    const allowWeb = source === 'portal'
+    if (input.pairWith !== undefined && !allowWeb) fail(400, 'Use the pairing prompt on X.')
     const scope = this.scope(userId)
-    const post = preview(input)
+    const post = preview(input,allowWeb)
     const id = randomUUID()
     const token = randomBytes(24).toString('base64url')
     const now = this.now()
     const targets = input.targets === undefined ? [...scope.ids] : input.targets
     this.validateTargets(targets,scope)
     this.atomic(() => {
-      const statusId = post.url.split('/').pop()
-      const samePost = this.db.prepare("SELECT id,creator FROM posts WHERE url LIKE ? AND state!='sent'").all('%/status/' + statusId)
-      for (const other of samePost) {
+      for (const other of this.matchingPosts(post.url)) {
         const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId=?').all(other.id)
         if (this.activeAccess(scope,other,routes)) fail(409, 'This post is already in Relay.')
       }
-      this.db.prepare("INSERT INTO posts VALUES (?,?,?,?,?,?,?,?,?,?,?,'held',NULL,0,NULL)")
-        .run(id, post.url, post.handle, post.authorName, post.text, post.avatarUrl, post.imageUrl, userId, now, digest(token), now + 10_000)
+      this.db.prepare(`INSERT INTO posts
+        (id,url,handle,authorName,text,avatarUrl,imageUrl,creator,createdAt,undoHash,undoUntil,links,state,manual)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'held',0)`)
+        .run(id, post.url, post.handle, post.authorName, post.text, post.avatarUrl, post.imageUrl, userId, now,
+          digest(token), now + 10_000, post.links?.join('\n') || null)
       this.update(id, { targets, mode: input.hold || !targets.length ? 'hold' : 'auto' }, scope)
+      if (input.pairWith !== undefined) this.#link(input.pairWith,id,scope,true)
     })
-    return { post: { id, state: this.post(id).state }, undoToken: token }
+    const saved = this.post(id)
+    const receipt = { post: { id, state:saved.state }, undoToken:token }
+    if (source === 'extension') {
+      const first = this.pairCandidate(scope,{secondId:id})
+      if (first) {
+        receipt.pairCandidate = {id:first.id,statusId:first.statusId}
+        // Give the prompt time to be answered if the first post comes due
+        // during the second's undo window. No change to either undo token.
+        if (this.deliveryEnabled && !this.config().paused && first.scheduledAt < saved.undoUntil) {
+          this.pairOffers.set(first.id,saved.undoUntil)
+        }
+      }
+    }
+    return receipt
   }
 
   undo(id, token, userId) {
@@ -383,7 +475,21 @@ export class Pipeline {
   edit(id, body, userId) {
     const scope = this.scope(userId)
     this.atomic(() => {
-      this.update(id,body,scope)
+      if (body.unpair === true) {
+        const {post,canManage} = this.requireAccess(id,scope)
+        if (!canManage) fail(403, 'Access to the entire post is required.')
+        const pair = this.visiblePair(id,scope)
+        if (!pair) fail(409, 'These posts are no longer paired.')
+        this.unlink(id)
+        if (pair.canManageOther) {
+          this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(pair.position===1 ? pair.secondId : pair.firstId)
+        }
+        // A member releasing an existing reservation must explicitly
+        // authorize the new slot, just as for an individual reschedule.
+        if (!scope.admin && (!this.config().daily || post.creator !== scope.id)) {
+          this.update(pair.canManageOther ? pair.secondId : id,{mode:'auto'},scope)
+        } else this.reschedule({member:scope.admin ? null : scope})
+      } else this.update(id,body,scope)
       // An old extension receipt cannot erase later portal decisions.
       this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(id)
     })
@@ -398,8 +504,7 @@ export class Pipeline {
       this.validateTargets(targets,scope)
       // Separate captures can coexist for disjoint destinations. Match
       // the creation check when deciding which assignments are still active.
-      const others = this.db.prepare("SELECT id,creator FROM posts WHERE url LIKE ? AND state!='sent'").all('%/status/'+post.url.split('/').pop())
-      for (const other of others) {
+      for (const other of this.matchingPosts(post.url)) {
         if (other.id === id) continue
         const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId=?').all(other.id)
         if (this.activeAccess(scope,other,routes) && routes.some(d => targets.includes(d.botId))) {
@@ -420,6 +525,7 @@ export class Pipeline {
     }
     const empty = this.settleIfEmpty(id)
     if (empty && mode && mode !== 'hold') fail(400, 'Choose a destination first.')
+    if (post.state === 'queued' && (empty || mode !== undefined)) this.unlink(id)
     if (!empty && (mode === 'hold' || (!mode && post.state === 'failed' && targets))) {
       this.db.prepare("UPDATE posts SET state='held',scheduledAt=NULL,manual=0 WHERE id=?").run(id)
     } else if (mode === 'auto' || mode === 'manual') {
@@ -439,18 +545,26 @@ export class Pipeline {
   async tick() {
     if (!this.deliveryEnabled || this.manualOnly || this.busy || this.config().paused) return
     const now = this.now()
-    const post = this.db.prepare(`SELECT * FROM posts WHERE state='queued' AND scheduledAt<=?
-      AND undoUntil<=? ORDER BY scheduledAt, rowid LIMIT 1`).get(now, now)
+    for (const [id,until] of this.pairOffers) if (until <= now) this.pairOffers.delete(id)
+    const due = this.db.prepare(`SELECT * FROM posts WHERE state='queued' AND scheduledAt<=?
+      AND undoUntil<=? AND NOT EXISTS (SELECT 1 FROM post_pairs WHERE secondId=posts.id)
+      ORDER BY scheduledAt,rowid`).iterate(now,now)
+    let post
+    for (const row of due) {
+      if (!row.manual && this.pairOffers.has(row.id)) continue
+      post = row
+      break
+    }
     // A sleeping or restarted worker can miss an entire window. Re-plan
     // overdue automatic work instead of flushing the backlog after closing.
     if (post && !post.manual && now >= post.scheduledAt + minute && this.config().daily) {
       this.atomic(() => this.reschedule())
       return
     }
-    if (post) await this.#deliver(post)
+    if (post) await this.#deliver(parseLinks(post))
   }
 
-  async sendNow(id, userId, {targets,scheduledAt,revisions}) {
+  async sendNow(id, userId, {targets,scheduledAt,revisions,pairPosition}) {
     if (!this.deliveryEnabled) fail(403, 'Delivery is disabled on the server.')
     const scope = this.scope(userId)
     if (this.manualOnly && !scope.admin) fail(403, 'Only the owner can send in manual mode.')
@@ -458,7 +572,8 @@ export class Pipeline {
     if (!canManage) fail(403, 'Access to the entire post is required.')
     if (this.config().paused) fail(409, 'The pipeline is paused.')
     if (this.busy) fail(409, 'A delivery is already in progress. Please wait.')
-    if (post.state !== 'queued' || !Number.isSafeInteger(scheduledAt) || scheduledAt !== post.scheduledAt) {
+    if (post.state !== 'queued' || !Number.isSafeInteger(scheduledAt) || scheduledAt !== post.scheduledAt ||
+        this.visiblePair(id,scope)?.position !== pairPosition) {
       fail(409, 'The queue changed. Review the post again.')
     }
     if (this.now() < post.undoUntil) fail(409, 'Wait for the undo window to close.')
@@ -470,6 +585,7 @@ export class Pipeline {
         pending.some(d => !targets.includes(d.botId) || (revisions?.[d.botId] ?? 0) !== allowed.get(id,d.botId)?.revision)) {
       fail(409, 'The destinations changed. Review the post again.')
     }
+    this.unlink(id)
     const confirmed = await this.#deliver(post,userId)
     if (confirmed !== pending.length || this.post(id).state !== 'sent') {
       fail(502, 'Delivery was not fully confirmed. Review the post and destinations before retrying.')
@@ -516,7 +632,7 @@ export class Pipeline {
           .run(bot.group,post.id,bot.id)
         confirmed++
       }
-      this.atomic(() => {
+      const followUp = this.atomic(() => {
         this.cancelRevoked(post.id)
         if (!this.settleIfEmpty(post.id)) {
           this.db.prepare("UPDATE posts SET state='failed',scheduledAt=NULL,completedAt=? WHERE id=?").run(this.now(),post.id)
@@ -529,7 +645,13 @@ export class Pipeline {
           // times stable until a queue change or a missed slot requires a reflow.
           if (!this.config().daily) this.reschedule({sentTo:memberJob ? attempted : undefined})
         }
+        // Re-read after all provider awaits. Removing, holding or separately
+        // scheduling the follower while the first sends cancels the link.
+        if (!requestedBy) return this.finishPair(post.id)
       })
+      if (followUp && this.deliveryEnabled && !this.config().paused && this.now() >= followUp.undoUntil) {
+        await this.#deliver(followUp)
+      }
       return confirmed
     } finally {
       this.busy = false

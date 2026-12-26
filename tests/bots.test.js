@@ -106,6 +106,23 @@ test('FXTwitter delivery sends only the link to Discord and Telegram', async () 
   assert.deepEqual(api.calls[1].body.link_preview_options, { url: fxPost.url })
 })
 
+test('manual links are one ordered message with the primary preview and no private note', async () => {
+  const links = ['https://github.com/example/repo#install', 'https://docs.example.org/start?a=1&b=2']
+  for (const url of ['https://example.org/demo', post.url]) {
+    const item = { ...post, url, links }
+    const api = fakeApi(Response.json({ id: '123' }), Response.json({ ok: true, result: { message_id: 456 } }))
+    await sendPost(discord, item, api.fetch)
+    await sendPost(telegram, item, api.fetch)
+    assert.equal(api.calls.length, 2)
+    const message = [url, ...links].join('\n')
+    assert.equal(api.calls[0].body.content, message)
+    assert.deepEqual(api.calls[0].body.allowed_mentions, { parse: [] })
+    assert.equal(api.calls[1].body.text, message)
+    assert.deepEqual(api.calls[1].body.link_preview_options, { url })
+    assert.equal(api.calls[1].body.parse_mode, undefined)
+  }
+})
+
 test('long captured text is omitted entirely in both link modes', async () => {
   const api = fakeApi(Response.json({ id: '1' }), Response.json({ ok: true, result: { message_id: 2 } }))
   const longPost = { ...post, text: '🌋'.repeat(5000) }

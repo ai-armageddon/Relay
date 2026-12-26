@@ -46,7 +46,7 @@ export async function request({ portal, key }, path, body) {
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 403 && path.startsWith('/api/extension/')) {
-      throw new Error('Update the Relay portal to use the checkmark toggle.');
+      throw new Error('Update the Relay server to enable checkmarks and pairing.', { cause: 'unsupported' });
     }
     if (response.status === 401 || response.status === 403) {
       throw new Error('Reconnect Relay with a valid extension key.', { cause: 'setup' });

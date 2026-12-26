@@ -49,10 +49,10 @@ export function ScheduleSettings({spread}) {
               <option key={name} value={name}>{name.replaceAll('_',' ')}{name===localZone ? ' (local)' : ''}</option>)}
           </select>
         </label>
-        <small>One automatic post per minute at most. When the window closes or fills up, the rest start the next day. Posts on hold and custom times stay as they are.</small>
+        <small>Each minute has one slot. Paired posts share a slot and go out back-to-back. When the window closes or fills up, the rest start the next day. Posts on hold and custom times stay as they are.</small>
       </> : <>
         <label>Minutes between posts<input type="number" required name="buffer" min="1" max="10080" value={gap} onChange={e=>setGap(e.target.value)}/></label>
-        <p>Automatic times will update. Posts with a custom time will keep their schedule.</p>
+        <p>Automatic times will update. Paired posts go out back-to-back with no buffer between them. Posts with a custom time will keep their schedule.</p>
       </>}
       <Footer label={daily ? 'Save schedule' : 'Save buffer'} disabled={!!invalid}/>
     </form>
@@ -70,17 +70,20 @@ function DayTrack({posts, daily}) {
   // Fit the remaining slots to the track, even late in the day. Keep the
   // configured window above the plot so its limits are always visible.
   const times = posts.map(p=>minutes(clock.format(p.scheduledAt)))
-  const start = last ? times[0] : minutes(daily.start)
-  const end = last ? times[last] : minutes(daily.end)
+  const start = minutes(daily.start)
+  const end = minutes(daily.end)
   const firstAt = posts[0].scheduledAt
   const span = posts[last].scheduledAt-firstAt
+  // A pair shares one mark, even on days with no other slots. Keep both
+  // entries in the slider so Previous and Next can preview each post.
   const points = posts.map(p=>span ? (p.scheduledAt-firstAt)/span : (times[0]-start)/(end-start))
+  const marks = points.flatMap((x,i)=>x===points[i-1] ? [] : [{x,id:posts[i].id}])
   const time = formatClock(times[index])
   const ticks = [0]
   for (let i=1; i<last; i++) {
     if (points[i]-points[ticks.at(-1)]>=0.12 && points[i]<=0.88) ticks.push(i)
   }
-  if (last) ticks.push(last)
+  if (span) ticks.push(last)
   const center = ticks.find(i=>points[i]>=0.32 && points[i]<=0.68)
   function select(i) { setSelected(posts[Math.max(0,Math.min(last,i))].id) }
   function seek(event) {
@@ -99,22 +102,23 @@ function DayTrack({posts, daily}) {
   }
   return <>
     <div className="day-track" role="slider" tabIndex={0} aria-label="Automatic post timeline"
-      aria-valuemin={1} aria-valuemax={posts.length} aria-valuenow={index+1} aria-valuetext={time+' · '+name}
+      aria-valuemin={1} aria-valuemax={posts.length} aria-valuenow={index+1}
+      aria-valuetext={time+' · '+name+(post.pairPosition ? ' · Paired post '+post.pairPosition+' of 2' : '')}
       onKeyDown={keyDown} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);seek(e)}}
       onPointerMove={e=>{if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(e)}}>
       <svg aria-hidden="true" viewBox="0 0 1000 32" preserveAspectRatio="none">
         <path d="M0 16H1000" stroke="#e8e7e4" strokeWidth="3"/>
         <g stroke="#fa865e" strokeLinecap="round">
-          {last>60
-            ? <path className="day-mark" key={last} d={points.map(x=>'M'+(1000*x)+' 9v14').join('')} strokeWidth={2} vectorEffect="non-scaling-stroke"/>
-            : points.map((x,i)=><path className="day-mark" key={posts[i].id} d="M0 9v14" strokeWidth={4}
+          {marks.length>60
+            ? <path className="day-mark" key={last} d={marks.map(({x})=>'M'+(1000*x)+' 9v14').join('')} strokeWidth={2} vectorEffect="non-scaling-stroke"/>
+            : marks.map(({x,id})=><path className="day-mark" key={id} d="M0 9v14" strokeWidth={4}
                 vectorEffect="non-scaling-stroke" style={{transform:'translateX('+x*1000+'px)'}}/>)}
         </g>
       </svg>
       <span className="day-cursor" style={{left:points[index]*100+'%'}}/>
     </div>
     <div className="day-axis" aria-hidden="true">
-      {last ? ticks.map(i=><span key={posts[i].id} style={{left:points[i]*100+'%'}}
+      {span ? ticks.map(i=><span key={posts[i].id} style={{left:points[i]*100+'%'}}
         className={i!==0 && i!==last && i!==center ? 'minor' : ''}>
         {formatClock(times[i])}
       </span>) : <><span>{formatClock(start)}</span><span style={{left:'100%'}}>{formatClock(end)}</span></>}
@@ -122,6 +126,7 @@ function DayTrack({posts, daily}) {
     <div className="day-detail row">
       <button className="day-preview" onClick={()=>show('preview',{post})} title="View post preview">
         <time key={post.scheduledAt} dateTime={new Date(post.scheduledAt).toISOString()}>{time}</time>
+        {post.pairPosition && <span>Paired · {post.pairPosition} of 2</span>}
         <Picture key={post.id} className="avatar" src={post.avatarUrl} initials={name[0].toUpperCase()}/>
         <b key={'name-'+post.id}>{name}</b><span key={'text-'+post.id}>{post.text || post.url}</span><Eye size={15}/>
       </button>

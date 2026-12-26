@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
+import { parseLinks } from './links.js'
 
 const pageSize = 25
-const fields = 'id,url,handle,authorName,text,imageUrl,avatarUrl,state,creator,scheduledAt,manual,completedAt,createdAt'
+const fields = 'id,url,links,handle,authorName,text,imageUrl,avatarUrl,state,creator,scheduledAt,manual,completedAt,createdAt'
 
 function invalid(message) {
   throw Object.assign(new Error(message), {status:400})
@@ -21,25 +22,31 @@ function decode(before) {
 function searchIndex(db) {
   // Stock Node includes FTS5. On builds without it, keep literal search available.
   if (!db.prepare("SELECT 1 FROM pragma_module_list WHERE name='fts5'").get()) return false
+  const columns = db.prepare('PRAGMA table_info(post_search)').all()
+  if (columns.length && !columns.some(c=>c.name==='links')) {
+    // Rebuild only the derived index when upgrading an existing archive.
+    db.exec(`DROP TRIGGER IF EXISTS search_insert; DROP TRIGGER IF EXISTS search_update;
+      DROP TRIGGER IF EXISTS search_delete; DROP TABLE post_search;`)
+  }
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='post_search'").get()) {
     // The external-content index contains trigrams, not another copy of each post.
     db.exec(`CREATE VIRTUAL TABLE post_search USING fts5(
-        authorName,handle,text,url, content='posts', columnsize=0, tokenize='trigram'
+        authorName,handle,text,url,links, content='posts', columnsize=0, tokenize='trigram'
       );
       INSERT INTO post_search(post_search) VALUES('rebuild');
       CREATE TRIGGER search_insert AFTER INSERT ON posts BEGIN
-        INSERT INTO post_search(rowid,authorName,handle,text,url)
-          VALUES(new.rowid,new.authorName,new.handle,new.text,new.url);
+        INSERT INTO post_search(rowid,authorName,handle,text,url,links)
+          VALUES(new.rowid,new.authorName,new.handle,new.text,new.url,new.links);
       END;
-      CREATE TRIGGER search_update AFTER UPDATE OF authorName,handle,text,url ON posts BEGIN
-        INSERT INTO post_search(post_search,rowid,authorName,handle,text,url)
-          VALUES('delete',old.rowid,old.authorName,old.handle,old.text,old.url);
-        INSERT INTO post_search(rowid,authorName,handle,text,url)
-          VALUES(new.rowid,new.authorName,new.handle,new.text,new.url);
+      CREATE TRIGGER search_update AFTER UPDATE OF authorName,handle,text,url,links ON posts BEGIN
+        INSERT INTO post_search(post_search,rowid,authorName,handle,text,url,links)
+          VALUES('delete',old.rowid,old.authorName,old.handle,old.text,old.url,old.links);
+        INSERT INTO post_search(rowid,authorName,handle,text,url,links)
+          VALUES(new.rowid,new.authorName,new.handle,new.text,new.url,new.links);
       END;
       CREATE TRIGGER search_delete AFTER DELETE ON posts BEGIN
-        INSERT INTO post_search(post_search,rowid,authorName,handle,text,url)
-          VALUES('delete',old.rowid,old.authorName,old.handle,old.text,old.url);
+        INSERT INTO post_search(post_search,rowid,authorName,handle,text,url,links)
+          VALUES('delete',old.rowid,old.authorName,old.handle,old.text,old.url,old.links);
       END;`)
   }
   return true
@@ -85,7 +92,7 @@ export class PostReader {
         view.completedAt ??= view.scheduledAt ?? view.createdAt
         view.scheduledAt = null
       }
-      yield {...view, manual:!!view.manual, deliveries:visible, canManage}
+      yield {...parseLinks(view), manual:!!view.manual, deliveries:visible, canManage}
     }
   }
 
@@ -107,7 +114,22 @@ export class PostReader {
       : [...scope.ids].map(id=>[id,latest.get(id,id)])
     const partial = active.filter(post=>post.state==='sent').map(p=>[p.id,p.completedAt,p.deliveries])
     const historyVersion = createHash('sha256').update(JSON.stringify([head,partial])).digest('base64url')
-    return {posts:historyOnly ? [] : active.filter(post=>post.state!=='sent'),historyVersion}
+    if (historyOnly) return {posts:[],historyVersion}
+    // Insert both cards at the first post's slot, even if another row has
+    // the same time. Never disclose the existence of a hidden counterpart.
+    const posts = active.filter(post=>post.state!=='sent')
+    const visible = new Map(posts.map(p=>[p.id,p]))
+    const followers = new Map()
+    for (const {firstId,secondId} of this.db.prepare('SELECT * FROM post_pairs').iterate()) {
+      const first = visible.get(firstId), second = visible.get(secondId)
+      if (!first || !second) continue
+      first.pairPosition = 1
+      second.pairPosition = 2
+      followers.set(firstId,second)
+    }
+    const ordered = followers.size ? posts.filter(p=>p.pairPosition!==2)
+      .flatMap(p=>p.pairPosition===1 ? [p,followers.get(p.id)] : [p]) : posts
+    return {posts:ordered,historyVersion}
   }
 
   history(scope, {q='', before=null} = {}) {
@@ -125,9 +147,9 @@ export class PostReader {
       search = ' AND post_search MATCH ?'
       args.push('"'+q.replaceAll('"','""')+'"')
     } else if (q) {
-      search = ' AND ('+['authorName','handle','text','url'].map(field=>
+      search = ' AND ('+['authorName','handle','text','url','links'].map(field=>
         'instr(lower(p.'+field+'),lower(?))').join(' OR ')+')'
-      args.push(q,q,q,q)
+      args.push(q,q,q,q,q)
     }
     const seek = cursor ? ' AND (p.completedAt,p.id) < (?,?)' : ''
     const ids = new Set()
@@ -153,7 +175,7 @@ export class PostReader {
       let matched = 0
       for (const p of this.visible(scope,rows)) {
         if (p.state!=='sent') continue
-        if (q && ![p.authorName,p.handle,p.text,p.url].some(v=>v?.toLowerCase().includes(q.toLowerCase()))) continue
+        if (q && ![p.authorName,p.handle,p.text,p.url,...(p.links ?? [])].some(v=>v?.toLowerCase().includes(q.toLowerCase()))) continue
         ids.add(p.id)
         if (++matched > pageSize) break
       }

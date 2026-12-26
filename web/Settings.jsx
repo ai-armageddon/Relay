@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react'
-import { Check, ChevronRight, Copy, History, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, Copy, History, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, Users } from 'lucide-react'
 import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
 import { MotionLayout } from './MotionLayout'
 import { ScheduleSettings, windowLabel } from './Daily'
@@ -80,6 +80,7 @@ export function Settings() {
       <h2><Puzzle size={19}/>Chrome extension</h2>
       <p><a className="small-link" href="/relay-extension.zip" download>Download the extension</a> and unzip it. In Chrome’s extensions page, enable Developer mode and choose Load unpacked. Select the unzipped folder.</p>
       <p>In Relay’s extension options, enter this portal URL and your personal key, then choose Test &amp; save.</p>
+      <p>When you add two posts on X within five minutes and both are still queued, choose <b>Pair posts</b> to send them back-to-back.</p>
       <div className="setting-item"><KeyRound size={19}/><div><b>{location.origin}</b><small>{data.hasKey ? 'Your extension key is active' : 'No key created'}</small></div>
         <div className="row actions">{data.hasKey && <button className="icon" title="Revoke key" onClick={() => show('confirm',{title:'Revoke extension key?', message:'Your extension will need a new key to send posts.', path:'/key', label:'Revoke'})}><Trash2 size={17}/></button>}
           <button className="button" onClick={() => show('key')}>{data.hasKey ? 'Replace key' : 'Create key'}</button>
@@ -120,6 +121,7 @@ const actionLabels = {
   'invite.created':'Created an invitation','invite.accepted':'Joined by invitation','invite.revoked':'Revoked an invitation',
   'account.login':'Signed in','account.logout':'Signed out','key.issued':'Created or replaced an extension key','key.revoked':'Revoked an extension key',
   'post.added':'Added a post','post.updated':'Updated a post','post.removed':'Removed a post','post.undone':'Undid a capture',
+  'post.paired':'Paired two posts','post.unpaired':'Unpaired two posts',
   'post.sent':'Sent a post now','post.send-unconfirmed':'Requested immediate delivery (not fully confirmed)',
   'member.added':'Added a login','member.access-updated':'Changed destination access','member.removed':'Removed a member',
   'settings.updated':'Updated pipeline settings','bot.account-updated':'Updated a bot account',
@@ -235,6 +237,7 @@ function Schedule({ post }) {
   const active = ids.filter(id => data.bots.some(bot => bot.id === id))
   return <Dialog title={post.state === 'failed' ? 'Retry delivery' : 'Schedule post'}>
     <form onSubmit={e => {e.preventDefault(); submit('/posts/'+post.id,'PATCH',{mode,targets:active,scheduledAt:new Date(time).getTime()},'Post scheduled')}}>
+      {post.pairPosition && <p><b>Changing this schedule unpairs the posts.</b> The other post stays on the automatic schedule.</p>}
       <div className="choice">
         <button type="button" aria-pressed={mode==='auto'} onClick={() => setMode('auto')}>Automatic</button>
         <button type="button" aria-pressed={mode==='manual'} onClick={() => setMode('manual')}>Custom time</button>
@@ -251,18 +254,62 @@ function Schedule({ post }) {
   </Dialog>
 }
 
+const linkLines = value => value.split(/\r\n?|\n/).map(line=>line.trim()).filter(Boolean)
+
 function Add() {
-  const { data, submit } = usePortal()
+  const { data, submit, clearError } = usePortal()
   const [ids,setIds] = useState(() => data.bots.map(b=>b.id))
   const active = ids.filter(id => data.bots.some(bot => bot.id === id))
   const [hold,setHold] = useState(!active.length)
+  const [input,setInput] = useState('')
+  const linksField = useRef(null)
+  const previous = !hold && active.length > 0 && data.pairCandidate && data.posts.find(post=>
+    post.id===data.pairCandidate && post.state==='queued' && !post.manual && !post.pairPosition &&
+    post.deliveries.length===active.length && post.deliveries.every(d=>d.status==='pending' && active.includes(d.botId)))
+  function drop(event) {
+    event.preventDefault()
+    // Browser link drags can include a title in text/plain and comments
+    // in text/uri-list. Prefer the actual addresses and preserve their order.
+    const uris = event.dataTransfer.getData('text/uri-list')
+    const urls = linkLines(uris || event.dataTransfer.getData('text/plain')).filter(line=>!uris || !line.startsWith('#'))
+    if (!urls.length) return
+    clearError()
+    linksField.current.setCustomValidity('')
+    setInput(current=>[current.trimEnd(),...urls].filter(Boolean).join('\n'))
+    linksField.current.focus()
+  }
+  function save(event) {
+    event.preventDefault()
+    const [url,...links] = linkLines(input)
+    if (!url || [url,...links].some(value=>!/^https?:\/\/\S+$/i.test(value))) {
+      linksField.current.setCustomValidity('Enter one complete HTTP or HTTPS link per line.')
+      linksField.current.reportValidity()
+      return
+    }
+    const fields = event.currentTarget.elements
+    const pairWith = previous && fields.pairWith?.checked ? previous.id : undefined
+    submit('/posts','POST',{url, ...(links.length ? {links} : {}), text:fields.text.value, targets:active, hold, pairWith},
+      pairWith ? 'Posts paired' : hold || !active.length ? 'Post added to On hold' : 'Post scheduled')
+  }
   return <Dialog title="Add post">
-    <form onSubmit={e => {e.preventDefault(); submit('/posts','POST',{...Object.fromEntries(new FormData(e.target)),targets:active,hold},hold || !active.length ? 'Post added to On hold':'Post scheduled')}}>
-      <label>X post link<input required type="url" name="url" placeholder="https://x.com/username/status/…"/></label>
-      <label>Post text (optional)<textarea name="text" rows="3" maxLength="26000" placeholder="Paste the text for the preview and message"/>
-        <small>The extension captures the text and image for you on X.</small></label>
+    <form onSubmit={save} onDragOver={e=>e.preventDefault()} onDrop={drop}>
+      <div>
+        <label htmlFor="post-links">Links</label>
+        <textarea id="post-links" required ref={linksField} rows="3" value={input} spellCheck={false}
+          aria-describedby="link-help" placeholder="Paste or drop links here" autoCapitalize="none"
+          onChange={e=>{e.target.setCustomValidity('');clearError();setInput(e.target.value)}}/>
+        <small id="link-help">One HTTP or HTTPS link per line, main link first. Relay sends all links in one message, up to 2,000 characters.</small>
+      </div>
+      <label>Preview note (optional)<textarea name="text" rows="2" maxLength="26000" placeholder="Visible in Relay only"/></label>
       {data.bots.length ? <fieldset><legend>Destinations</legend><Targets active={active} onToggle={id => setIds(flip(active,id))}/></fieldset> : <NoDestinations/>}
       <label className="row check"><input type="checkbox" disabled={!active.length} checked={hold || !active.length} onChange={e=>setHold(e.target.checked)}/>Keep on hold</label>
+      {/* A new candidate must never inherit the previous checkbox selection. */}
+      {previous && <div className="pair-choice" key={previous.id}>
+        <label className="row check"><input type="checkbox" name="pairWith" aria-describedby="pair-help"/>Pair with previous post</label>
+        <small id="pair-help">Send this post right after <a className="small-link" target="_blank" rel="noreferrer" href={previous.url}>
+          {previous.handle ? '@'+previous.handle : previous.authorName || previous.url}<ArrowUpRight size={13} aria-hidden="true"/>
+        </a></small>
+      </div>}
       <Footer label="Add post"/>
     </form>
   </Dialog>
@@ -574,7 +621,7 @@ function KeyDialog() {
       <input readOnly value={key} aria-label="Extension key" onFocus={e=>e.target.select()}/>
       <div className="row between"><button className="button" onClick={copy}>{status === 'Copied' ? <Check size={16}/> : <Copy size={16}/>}{status || 'Copy key'}</button><button className="button primary" onClick={close}>Done</button></div>
     </> : <>
-      <p>{data.hasKey ? 'Your current key will stop working as soon as the new one is created. ' : ''}This key lets Chrome add posts, check which of your posts are in the pipeline and remove your pending posts. New posts use your current destinations or stay on hold if you have none.</p>
+      <p>{data.hasKey ? 'Your current key will stop working as soon as the new one is created. ' : ''}This key lets Chrome add posts, pair recent captures, check which of your posts are in the pipeline and remove your pending posts. New posts use your current destinations or stay on hold if you have none.</p>
       <button className="button primary" disabled={busy} onClick={create}>{data.hasKey ? 'Replace key' : 'Generate key'}</button>
     </>}
   </Dialog>

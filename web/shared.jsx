@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { Check, X, ChevronDown, ArrowUpRight } from 'lucide-react'
+import { Check, X, ChevronDown, ArrowUpRight, Eye, Link2 } from 'lucide-react'
 
 export const Portal = createContext(null)
 export const usePortal = () => useContext(Portal)
@@ -7,7 +7,8 @@ export const brand = platform => platform === 'discord' ? 'Discord' : 'Telegram'
 export const selected = post => post.deliveries.filter(d => d.status !== 'sent').map(d => d.botId)
 export const flip = (array, item) => array.includes(item) ? array.filter(i => i !== item) : [...array, item]
 export const interval = min => min % 60 === 0 ? min / 60 + ' hr' : min + ' min'
-export const isSample = post => post.avatarUrl.startsWith('sample:')
+export const isSample = post => post.avatarUrl?.startsWith('sample:')
+export const openLabel = post => post.webLink ? 'Open link' : 'Open on X'
 export const localInput = timestamp => {
   const date = new Date(timestamp)
   return new Date(timestamp - date.getTimezoneOffset() * 60000).toISOString().slice(0,16)
@@ -78,8 +79,30 @@ export function Author({ post, onPreview }) {
     <Picture src={post.avatarUrl} className="avatar" initials={name[0].toUpperCase()}/>
     <strong>{name}</strong>{post.handle && <span className="handle">@{post.handle}</span>}
     {isSample(post) ? onPreview && <button className="view" title="View sample post" onClick={onPreview}><ArrowUpRight size={16}/></button>
-      : <a className="view" target="_blank" href={post.url} title="Open on X" rel="noreferrer"><ArrowUpRight size={16}/></a>}
+      : <a className="view" target="_blank" href={post.url} title={openLabel(post)} rel="noreferrer"><ArrowUpRight size={16}/></a>}
   </div>
+}
+
+export function PostLinks({post}) {
+  return <ul className="post-links" aria-label="Links in this post">
+    {[post.url,...(post.links ?? [])].map((url,i)=><li key={i}>
+      <a href={url} target="_blank" rel="noreferrer"><Link2 size={15} aria-hidden="true"/><span>{url}</span></a>
+    </li>)}
+  </ul>
+}
+
+export function CardBody({post,preview,imageClass='thumbnail'}) {
+  if (post.webLink || post.links?.length) return <div className="post-body link-body">
+    <div>
+      {post.text && <span className="post-text">{post.text}</span>}
+      <PostLinks post={post}/>
+    </div>
+    <button className="icon" title="View preview" onClick={preview}><Eye size={17}/></button>
+  </div>
+  return <button className="post-body" title="View preview" onClick={preview}>
+    <span className="post-text">{post.text || post.url}</span>
+    {post.imageUrl && <Picture src={post.imageUrl} className={imageClass} alt="Post attachment"/>}
+  </button>
 }
 
 export function Menu({ label, trigger, children, className='' }) {
@@ -130,10 +153,9 @@ export function Footer({ label='Save', danger=false, disabled=false }) {
 export function Details({ post }) {
   return <div className="details">
     <Author post={post}/>
-    <p>{post.text || post.url}</p>
+    {post.text && <p>{post.text}</p>}
     {post.imageUrl && <Picture src={post.imageUrl} className="full-picture" alt="Post attachment"/>}
-    {isSample(post) ? <small>Sample post · Local demo</small> :
-      <a className="small-link" target="_blank" href={post.url} rel="noreferrer">View post on X <ArrowUpRight size={15}/></a>}
+    {isSample(post) ? <small>Sample post · Local demo</small> : <PostLinks post={post}/>}
   </div>
 }
 

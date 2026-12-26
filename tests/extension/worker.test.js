@@ -77,6 +77,40 @@ test('capture and undo use the portal API and return only the values needed on X
     ['https://relay.example.com/api/posts/test-1/undo', { undoToken: 'undo' }],
   ]);
 });
+
+test('pair offers expose only valid previous IDs and require a separate, ordered action', async t => {
+  config = { portal: 'https://relay.example.com', key: 'pair-test' };
+  permitted = true;
+  const previous = { id: 'post-1', statusId: '1900000000000000001' };
+  const receipt = { id: 'post-2', held: false, undoToken: 'undo' };
+  const capture = { type: 'relay.capture', post: { url: 'https://x.com/news/status/42' } };
+  const pair = { type: 'relay.pair', firstId: previous.id, secondId: receipt.id };
+  let candidate, pairs = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer pair-test');
+    if (url === config.portal + '/api/posts') {
+      return Response.json({ post: { id: receipt.id, state: 'queued' }, undoToken: 'undo', pairCandidate: candidate });
+    }
+    assert.equal(url, config.portal + '/api/extension/pair');
+    assert.deepEqual(JSON.parse(options.body), { firstId: previous.id, secondId: receipt.id });
+    if (pairs++) return Response.json({ error: 'This pair is no longer available.' }, { status: 409 });
+    return Response.json({});
+  });
+  for (candidate of [{ ...previous, id: receipt.id }, { ...previous, id: '../bad' }, { ...previous, statusId: '42/foo' }]) {
+    assert.deepEqual(await send(capture), receipt);
+  }
+  candidate = { ...previous, text: 'private', targets: ['discord'] };
+  assert.deepEqual(await send(capture), { ...receipt, pairCandidate: previous });
+  for (const invalid of [{ firstId: '' }, { secondId: '../bad' }, { firstId: receipt.id }]) {
+    assert.ok((await send({ ...pair, ...invalid })).error);
+  }
+  assert.equal(pairs, 0);
+  assert.deepEqual(await send({ ...pair, ignored: true }), {});
+  assert.equal((await send(pair)).error, 'This pair is no longer available.');
+  assert.equal(pairs, 2);
+});
+
 test('FXTwitter preference defaults on and preserves the X link when disabled', async t => {
   permitted = true;
   const bodies = [];
@@ -192,4 +226,36 @@ test('a capture conflict checks current markers without replaying a write or iss
   const changed = await send(capture);
   assert.match(changed.error, /try adding it again/);
   assert.deepEqual(methods, ['POST','GET','POST','GET']);
+});
+
+test('fast clicks reach Relay in order even while the demo is still saving', async t => {
+  config = { portal: 'https://relay.example.com', key:'ordered' };
+  permitted = true;
+  const waiting = Promise.withResolvers(), started = Promise.withResolvers(), order = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const id = JSON.parse(options.body).url.split('/').at(-1);
+    order.push(id);
+    if (id === '1') { started.resolve(); await waiting.promise; }
+    return Response.json({ post:{id,state:'queued'}, undoToken:'undo-'+id,
+      pairCandidate:id==='2' ? {id:'1',statusId:'1'} : undefined });
+  });
+  const add = id => send({type:'relay.capture',post:{url:'https://x.com/news/status/'+id}});
+  const first = add(1);
+  await started.promise;
+  const second = add(2);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(order,['1']);
+  waiting.resolve();
+  await first;
+  assert.deepEqual((await second).pairCandidate,{id:'1',statusId:'1'});
+  assert.deepEqual(order,['1','2']);
+});
+
+test('legacy Relay servers report missing checkmark and pairing support', async t => {
+  config = { portal:'https://relay.example.com', key:'old-server' };
+  permitted = true;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({error:'Sign in to the portal for this action.'},{status:403}));
+  const response = await send({type:'relay.saved',statusIds:['1'],force:true});
+  assert.equal(response.unsupported,true);
+  assert.match(response.error,/pairing/);
 });

@@ -164,3 +164,28 @@ test('An existing archive is indexed on upgrade and remains searchable after reo
     assert.equal(app.queue.reader.board(member).posts.length,0)
   }
 })
+
+test('upgrading the pre-links index retains History, queue times and full-text search for both types of post',async t=>{
+  const {queue,sent}=await fixture(t)
+  const oldId = sent(start,undefined,'Older post')
+  const queued = queue.add({url:'https://x.com/older/status/444'},'owner').post.id
+  const scheduled = queue.post(queued).scheduledAt
+  const db = queue.db
+  if (queue.reader.searchable) {
+    db.exec(`DROP TRIGGER search_insert; DROP TRIGGER search_update; DROP TRIGGER search_delete; DROP TABLE post_search;`)
+  }
+  db.exec('DROP TABLE post_pairs; DROP INDEX recent_captures; ALTER TABLE posts DROP COLUMN links;')
+  if (queue.reader.searchable) {
+    db.exec(`CREATE VIRTUAL TABLE post_search USING fts5(authorName,handle,text,url, content='posts', columnsize=0, tokenize='trigram');
+      INSERT INTO post_search(post_search) VALUES('rebuild');`)
+  }
+  const {queue:upgraded} = await createApp(db,{key:Buffer.alloc(32),now:()=>start,send:assert.fail,botFetch:assert.fail})
+  const scope = upgraded.scope('owner')
+  assert.equal(upgraded.post(queued).scheduledAt,scheduled)
+  assert.equal(upgraded.post(queued).links,undefined)
+  const {post} = upgraded.add({url:'https://example.org/main',links:['https://example.org/extra-link']},'owner','portal')
+  db.prepare("UPDATE deliveries SET status='sent' WHERE postId=?").run(post.id)
+  db.prepare("UPDATE posts SET state='sent',completedAt=? WHERE id=?").run(start+1,post.id)
+  assert.deepEqual(upgraded.reader.history(scope,{q:'older post'}).posts.map(p=>p.id),[oldId])
+  assert.deepEqual(upgraded.reader.history(scope,{q:'extra-link'}).posts.map(p=>p.id),[post.id])
+})

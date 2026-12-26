@@ -1,17 +1,14 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
 import { Check, ChevronDown, History, RotateCw, Search, X } from 'lucide-react'
-import { Author, BrandIcon, Picture, brand, usePortal, when } from './shared'
+import { Author, BrandIcon, CardBody, brand, usePortal, when } from './shared'
 
 const HistoryItem = memo(function HistoryItem({post,show}) {
   const preview = () => show('preview',{post})
   return <article className="card sent">
     <div className="card-content">
       <Author post={post} onPreview={preview}/>
-      <button className="post-body" title="View preview" onClick={preview}>
-        <span className="post-text">{post.text || post.url}</span>
-        {post.imageUrl && <Picture src={post.imageUrl} className="history-image" alt="Post attachment"/>}
-      </button>
+      <CardBody post={post} preview={preview} imageClass="history-image"/>
       <div className="card-footer">
         <time className="sent-mark" dateTime={new Date(post.completedAt).toISOString()}>
           <Check size={16} aria-hidden="true"/>{when(post.completedAt)}
