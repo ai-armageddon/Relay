@@ -35,7 +35,7 @@ async function fixture(t) {
       return res.data
     }
   }
-  const owner = client('owner'), editor = client('editor'), portal = client('owner',true)
+  const owner = client('owner'), editor = client('editor'), portal = client('owner',true), member = client('editor',true)
   const add = (actor=owner,fields={})=>actor('posts',{url:'https://fxtwitter.com/maker/status/'+(++seq),...fields})
   const pair = (firstId,secondId,actor=owner,expected=200)=>actor('extension/pair',{firstId,secondId},expected)
   const create = async (actor=owner)=>{
@@ -45,7 +45,13 @@ async function fixture(t) {
     return [a.post.id,b.post.id]
   }
   const board = (actor='owner')=>queue.list(queue.scope(actor))
-  return {db,send,owner,editor,portal,discord,telegram,add,pair,create,board,get queue(){return queue},
+  const snapshot = id => {
+    const {state,manual,scheduledAt,dayChoice,deliveries} = board().find(p=>p.id===id)
+    return {id,state,manual,scheduledAt,dayChoice:dayChoice ?? null,
+      revisions:Object.fromEntries(deliveries.map(d=>[d.botId,d.revision]))}
+  }
+  const link = (a,b,actor=portal,status=200)=>actor('posts/pair',{first:snapshot(a),second:snapshot(b)},status)
+  return {db,send,owner,editor,portal,member,discord,telegram,add,pair,create,board,snapshot,link,get queue(){return queue},
     get:id=>queue.post(id),at:time=>{now=time},tick:time=>{now=time;return queue.tick()},
     reopen:async ()=>{({server,queue}=await createApp(db,options))},
     attempts:()=>send.mock.calls.map(c=>[c.arguments[1].id,c.arguments[0].id])}
@@ -273,4 +279,178 @@ test('unpair by another member attributes the new reservation and invalidates it
   queue.changeAccess('editor',[])
   assert.equal(get(first).state,'queued')
   assert.equal(get(second).state,'held')
+})
+
+test('the portal pairs older nonconsecutive posts in either order and retains independent destinations',async t=>{
+  const {queue,portal,editor,add,link,at,get,board,discord,telegram,tick,attempts} = await fixture(t)
+  queue.settings({daily})
+  const second = (await add(editor)).post.id
+  queue.edit(second,{targets:[discord]},'editor')
+  const third = (await add(undefined,{targets:[discord]})).post.id
+  at(start+30*minute)
+  const first = (await add(portal,{url:'https://example.org/demo',targets:[telegram]})).post.id
+  await link(first,second)
+  assert.deepEqual(board().map(p=>[p.id,p.pairPosition]),[[third,undefined],[first,1],[second,2]])
+  assert.equal(get(first).scheduledAt,get(second).scheduledAt)
+  const [event] = queue.accounts.activity().events
+  assert.deepEqual([event.source,event.action,event.detail.firstId,event.detail.postId],['portal','post.paired',first,second])
+  await tick(opens)
+  await tick(get(first).scheduledAt)
+  assert.deepEqual(attempts(),[[third,discord],[first,telegram],[second,discord]])
+})
+
+test('linking a held and custom-time post schedules both automatically and rejects stale unpair requests',async t=>{
+  const {add,portal,owner,link,get,queue,board} = await fixture(t)
+  const second = (await add()).post.id
+  queue.edit(second,{mode:'manual',scheduledAt:opens},'owner')
+  const held = await add(undefined,{hold:true})
+  const first = held.post.id
+  const next = (await add()).post.id
+  await link(first,second)
+  assert.ok(get(first).scheduledAt<opens)
+  assert.equal(get(first).scheduledAt,get(second).scheduledAt)
+  for (const id of [first,second]) {
+    const p = get(id)
+    assert.deepEqual([p.state,p.manual,p.undoHash],['queued',0,null])
+  }
+  await owner('posts/'+first+'/undo',{undoToken:held.undoToken},409)
+  await portal('posts/'+first,{unpair:true,partnerId:second},200,'PATCH')
+  assert.ok(get(first).scheduledAt<get(second).scheduledAt)
+  await link(next,first)
+  await portal('posts/'+first,{unpair:true,partnerId:second},409,'PATCH')
+  assert.deepEqual(board().filter(p=>p.pairPosition).map(p=>p.id),[next,first])
+  await portal('posts/'+first,{unpair:true,partnerId:next},200,'PATCH')
+  assert.ok(get(next).scheduledAt<get(first).scheduledAt)
+})
+
+test('portal pairing rechecks both snapshots, disallows extension keys and never overwrites a pair',async t=>{
+  const {add,link,board,snapshot,portal,owner,member,editor,discord,telegram,queue,get,db} = await fixture(t)
+  const a = (await add(editor)).post.id
+  const b = (await add()).post.id
+  const c = (await add(undefined,{targets:[telegram]})).post.id
+  const empty = (await add(undefined,{targets:[]})).post.id
+  const first = snapshot(a), second = snapshot(b)
+  const before = board()
+  await link(a,b,owner,403)
+  await link(a,b,member,403)
+  await link(c,a,member,404)
+  await link(a,a,portal,400)
+  await link(a,empty,portal,409)
+  await portal('posts/pair',{first,second:null},400)
+  await portal('posts/pair',{first,second:{...second,revisions:[]}},400)
+  for (const change of [{state:'held'},{manual:true},{dayChoice:'2026-01-02'},{scheduledAt:opens},
+    {revisions:{[discord]:0}},{revisions:{[discord]:0,[telegram]:1}}]) {
+    await portal('posts/pair',{first,second:{...second,...change}},409)
+  }
+  queue.manualOnly = true
+  await link(a,b,portal,409)
+  queue.manualOnly = false
+  assert.deepEqual(board(),before)
+  assert.ok(get(a).undoHash && get(b).undoHash)
+  db.prepare('UPDATE bots SET revision=revision+1 WHERE id=?').run(discord)
+  await portal('posts/pair',{first,second},409)
+  await link(a,b)
+  for (const id of [a,b]) {
+    await link(c,id,portal,409)
+    await link(id,c,portal,409)
+  }
+  assert.deepEqual(board().filter(p=>p.pairPosition).map(p=>p.id),[a,b])
+})
+
+test('a failed or partially delivered post must never be retried by pairing',async t=>{
+  const {add,queue,link,send,telegram,get,portal,tick,attempts} = await fixture(t)
+  const a = (await add()).post.id, b = (await add()).post.id
+  send.mock.mockImplementation(async bot=>{if (bot.id===telegram) throw new Error('Mock error')})
+  await tick(get(a).scheduledAt)
+  assert.equal(get(a).state,'failed')
+  await link(a,b,portal,409)
+  queue.edit(a,{mode:'auto'},'owner')
+  await link(b,a,portal,409)
+  assert.equal(attempts().length,2)
+})
+
+test('a scheduling failure rolls back links, reservations, authorizations and undo receipts together',async t=>{
+  const {db,queue,add,editor,board,snapshot,get} = await fixture(t)
+  const a = (await add(editor,{hold:true})).post.id
+  const b = (await add(editor)).post.id
+  const state = () => [board(),get(a).undoHash,get(b).undoHash,
+    db.prepare('SELECT postId,authorizedBy FROM deliveries ORDER BY postId').all()]
+  const before = state()
+  t.mock.method(queue,'reschedule',()=>{ throw new Error('Could not fit the automatic schedule.') })
+  assert.throws(()=>queue.pairExisting({first:snapshot(a),second:snapshot(b)},'owner'),/Could not fit/)
+  assert.deepEqual(state(),before)
+})
+
+test('portal pairs keep the latest chosen day, count twice and move as one until unpaired',async t=>{
+  const {add,link,queue,board,get} = await fixture(t)
+  queue.settings({daily:{...daily,limit:2}})
+  const a = (await add()).post.id, b = (await add()).post.id
+  queue.edit(b,{day:'next'},'owner')
+  queue.edit(b,{day:'next'},'owner')
+  queue.edit(a,{day:'next'},'owner')
+  await link(a,b)
+  assert.deepEqual(board().map(p=>p.dayChoice),['2026-01-03','2026-01-03'])
+  assert.equal(get(a).scheduledAt,opens+2*1440*minute)
+  queue.edit(b,{day:'previous'},'owner')
+  assert.deepEqual(board().map(p=>p.dayChoice),['2026-01-02','2026-01-02'])
+  const next = (await add()).post.id
+  queue.edit(next,{day:'next'},'owner')
+  // The earlier card occupies tomorrow's first slot. The pair needs two
+  // remaining posts, so neither half can fit until the following day.
+  assert.equal(get(next).scheduledAt,opens+1440*minute)
+  assert.equal(get(a).scheduledAt,opens+2*1440*minute)
+  assert.equal(get(b).scheduledAt,get(a).scheduledAt)
+  queue.edit(a,{unpair:true},'owner')
+  assert.equal(get(a).scheduledAt,opens+(1440+480)*minute)
+  assert.ok(get(a).scheduledAt<get(b).scheduledAt)
+})
+
+test('member pairing checks both undo windows, protects unrelated slots and requires ongoing grants',async t=>{
+  const {add,editor,member,at,get,link,queue,discord} = await fixture(t)
+  const first = (await add(editor)).post.id
+  const protectedId = (await add()).post.id
+  const fixed = get(protectedId).scheduledAt
+  at(get(first).scheduledAt-500)
+  const second = (await add(undefined,{targets:[discord]})).post.id
+  await link(first,second,member)
+  assert.equal(get(first).scheduledAt,get(second).scheduledAt)
+  assert.ok(get(first).scheduledAt>=get(second).undoUntil)
+  assert.equal(get(protectedId).scheduledAt,fixed)
+  queue.changeAccess('editor',[])
+  assert.deepEqual([get(first).state,get(second).state],['held','held'])
+})
+
+test('a daily pair with different creators cannot be moved by a member’s other actions',async t=>{
+  const {add,editor,member,link,queue,get,discord} = await fixture(t)
+  queue.settings({daily})
+  const first = (await add(editor)).post.id
+  const second = (await add(undefined,{targets:[discord]})).post.id
+  const protectedId = (await add()).post.id
+  const before = get(protectedId).scheduledAt
+  await link(first,second,member)
+  const slot = get(first).scheduledAt
+  await member('posts/'+first,{day:'next'},403,'PATCH')
+  await member('posts/'+second,{day:'next'},403,'PATCH')
+  await add(editor)
+  assert.equal(get(protectedId).scheduledAt,before)
+  assert.equal(get(first).scheduledAt,slot)
+  assert.equal(get(second).scheduledAt,slot)
+  queue.edit(first,{unpair:true},'editor')
+  assert.notEqual(get(first).scheduledAt,get(second).scheduledAt)
+})
+
+test('a fully visible lead cannot move a partner with a private destination',async t=>{
+  const {add,editor,member,link,queue,get,board,telegram} = await fixture(t)
+  queue.settings({daily})
+  const a = (await add(editor)).post.id
+  const b = (await add(editor)).post.id
+  await link(a,b)
+  queue.edit(b,{targets:[telegram]},'owner')
+  const saved = get(b).scheduledAt
+  assert.deepEqual(board('editor').map(p=>[p.id,p.pairPosition]),[[a,undefined]])
+  await member('posts/'+a,{day:'next'},403,'PATCH')
+  await member('posts/'+a,{unpair:true,partnerId:b},409,'PATCH')
+  await add(editor)
+  assert.equal(get(a).scheduledAt,saved)
+  assert.equal(get(b).scheduledAt,saved)
 })

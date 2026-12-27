@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
+import { canPair } from './PairPosts'
 import { DailyTimeline, DayCounts, dayKey, useDayMove } from './Daily'
 import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, ChevronsLeft, ChevronsRight, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
@@ -102,6 +103,11 @@ function PostCard({ post, drag, setDrag }) {
   const preview = () => show('preview', {post})
   const schedule = () => show('schedule', {post})
   const hold = () => edit(post, {mode:'hold'}, holdMessage(post))
+  function unpair() {
+    // The board keeps a visible pair together in send order.
+    const partner = data.posts[data.posts.indexOf(post) + (post.pairPosition === 1 ? 1 : -1)]
+    edit(post, {unpair:true,partnerId:partner.id}, 'Posts unpaired')
+  }
   function toggle(id) {
     const targets = flip(active,id)
     edit(post, { targets }, !targets.length && !managed ? 'Destination removed.' :
@@ -123,7 +129,8 @@ function PostCard({ post, drag, setDrag }) {
         {!sending && <Menu label="Post options" trigger={<Ellipsis size={20}/>}>
           <button onClick={preview}><Eye/>View preview</button>
           {!isSample(post) && <a href={post.url} target="_blank" rel="noreferrer"><ArrowUpRight/>{openLabel(post)}</a>}
-          {managed && post.pairPosition && <button onClick={()=>edit(post,{unpair:true},'Posts unpaired')}><Unlink2/>Unpair posts</button>}
+          {!data.manualOnly && canPair(post) && <button aria-haspopup="dialog" onClick={()=>show('pairPosts',{post})}><Link2/>Link posts</button>}
+          {managed && post.pairPosition && <button onClick={unpair}><Unlink2/>Unpair posts</button>}
           {managed && data.bots.length>0 && <button onClick={schedule}><CalendarClock/>{held || failed ? 'Schedule post':'Change schedule'}</button>}
           {managed && daily && later && <button onClick={() => move(post,'previous')}><ChevronsLeft/>Earlier day</button>}
           {managed && daily && <button onClick={() => move(post,'next')}><ChevronsRight/>Next day</button>}

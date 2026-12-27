@@ -61,12 +61,18 @@ Only X pages get the send icon. The extension matches post IDs locally without u
 
 For **one message with several links**, open **Pipeline → Add post**. Paste or drop full HTTP or HTTPS URLs into the form, one per line. Put the main link first, then add supporting links such as a GitHub repository or documentation. Relay sends them in order in one message, up to 2,000 characters including line breaks. Telegram uses the first URL for its preview. The optional preview note stays in Relay. Relay does not fetch the linked pages.
 
-For **two messages back-to-back**, add the second post within five minutes of your previous post. Both must still be queued on the automatic schedule with the same destinations. A first post can go out before the five minutes are up.
+For **two messages back-to-back**, link any two eligible posts already in the pipeline.
+
+1. Open **Post options → Link posts** on a scheduled or held card. Search by author, text or URL to find the other post, even if it was added days earlier. You need access to both posts and all their destinations. Select at least one destination on each card first.
+2. Review the two posts and their destinations. Choose **Swap order** to change which goes first, then **Link posts**. Both move onto the automatic schedule. This releases any holds and replaces custom times. If you chose **Next day**, Relay keeps the later day as the earliest date for both posts.
+3. Use **Post options → Unpair posts** on either card to give them separate automatic times. You can then link either post to another one. Posts already sending, partially delivered or awaiting a retry cannot be linked.
+
+You can also **pair while capturing**. The shortcut appears for two consecutive posts of yours within five minutes, both on the automatic schedule with the same destinations. The first post can go out before the five minutes are up.
 
 - On X, click the second paper plane as usual. Choose **Pair posts** beside the new checkmark. Select **Keep separate** or dismiss the prompt to leave both saves independent.
 - For a follow-up from another site, save the demo on X, open **Add post** in Relay, paste the GitHub URL and check **Pair with previous post** before saving. The checkbox links to the previous post so you can verify the match.
 - The cards show the order. **Spread over day** and **Post buffer** give the pair one slot. Relay sends the first post to its selected destinations and then the second to its own selections. If delivery of the first fails, the follow-up goes to **On hold** for review.
-- Use **Post options → Unpair posts** to restore separate automatic times. Removing, holding, individually rescheduling or using **Send now** on either post also separates them. **Send now** sends only the post you confirm.
+- Removing, holding, individually rescheduling or using **Send now** on either post also separates them. **Send now** sends only the post you confirm.
 
 To upgrade, use the matching server and portal build, reload the updated unpacked extension in Chrome and refresh your X tabs. Your current extension key still works.
 

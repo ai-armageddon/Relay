@@ -4,6 +4,7 @@ import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, loc
 import { MotionLayout } from './MotionLayout'
 import { ScheduleSettings, windowLabel } from './Daily'
 import { SendNowDialog } from './Board'
+import { PairPostsDialog } from './PairPosts'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
 
@@ -831,6 +832,7 @@ export function Modals() {
       <BotForm platform={modal.destination.platform} account={modal.destination} editing={modal.destination}/>
     </Dialog>
     case 'schedule': return <Schedule post={modal.post}/>
+    case 'pairPosts': return <PairPostsDialog post={modal.post}/>
     case 'sendNow': return <SendNowDialog post={modal.post} receipt={modal.receipt}/>
     case 'preview': return <Dialog title="Post preview"><Details post={modal.post}/></Dialog>
     case 'user': return data.user.admin && !modal.member?.admin && <MemberAccess member={modal.member}/>

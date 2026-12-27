@@ -1,0 +1,27 @@
+.pair-picker, .pair-review { min-width:0; display:flex; flex-direction:column; gap:14px }
+.pair-source, .pair-review ol { background:#f8f8f7; border-radius:12px; padding:13px }
+.pair-summary { display:flex; align-items:flex-start; gap:10px; min-width:0; flex:1; text-align:left }
+.pair-copy { min-width:0; flex:1 }
+.pair-copy strong, .pair-copy > span, .pair-url { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.pair-summary strong { font-size:14px }
+.pair-copy > span { margin-top:4px; font-size:13px; color:#4b4e52 }
+.pair-search { position:relative; display:flex; align-items:center }
+.pair-search svg { color:var(--muted); position:absolute; left:12px; pointer-events:none }
+.pair-search input { padding-left:36px }
+.pair-results { overflow-y:auto; max-height:min(38dvh,340px); overscroll-behavior:contain; margin:-5px -8px 0 }
+.pair-results > button { padding:10px 8px; width:100%; border-radius:9px }
+.pair-results > button:hover { background:#f8f8f7 }
+.pair-results > button:focus-visible { outline-offset:-3px }
+.pair-results > p { padding:8px }
+.pair-results > button > svg { color:var(--muted) }
+.pair-review h3 { font-size:14px; letter-spacing:-.15px; outline:none }
+.pair-review .small-link { font-size:13px; align-self:flex-start }
+.pair-review ol { margin:0; padding-left:33px }
+.pair-review li { padding-left:3px }
+.pair-review li::marker { color:#b13b19; font-weight:620 }
+.pair-review li + li { margin-top:13px; border-top:1px solid var(--line); padding-top:13px }
+.pair-url { font-size:12px; color:#b13b19; margin-top:3px }
+.pair-url:hover { text-decoration:underline }
+.pair-routes { margin-top:9px; display:flex; flex-wrap:wrap; gap:5px 13px }
+.pair-routes span { display:flex; align-items:center; gap:5px; color:#505358; font-size:12px; overflow-wrap:anywhere }
+.pair-routes svg { color:var(--logo) }

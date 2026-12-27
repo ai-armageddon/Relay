@@ -189,6 +189,11 @@ export async function createApp(db, options) {
       attempts.delete(ip)
       return {}
     }
+    if (method === 'POST' && path === '/api/posts/pair') {
+      queue.pairExisting(body,user.id)
+      record('post.paired',{...postDetail(body.second.id),firstId:body.first.id})
+      return {}
+    }
     const immediate = path.match(/^\/api\/posts\/([a-f0-9-]+)\/send-now$/)
     if (method === 'POST' && immediate) {
       try {

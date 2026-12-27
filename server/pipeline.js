@@ -224,18 +224,18 @@ export class Pipeline {
   }
 
   // Fixed times take priority. Fit automatic items into the gaps, preserving their order.
-  reschedule({member, sentTo, resetBuffer = false} = {}) {
+  reschedule({member, sentTo, resetBuffer = false, newPair, unpairedSecond = null} = {}) {
     const config = this.config()
     const { buffer, lastRun, daily } = config
     const gap = buffer * minute
     // A pair occupies one slot, after both undo windows. A follower whose
     // first post is in flight also stays out of unrelated reflows.
-    const queue = this.db.prepare(`SELECT p.id,p.creator,p.manual,p.scheduledAt,pair.secondId,day.notBefore,
+    const queue = this.db.prepare(`SELECT p.id,p.creator,p.manual,p.scheduledAt,pair.secondId,f.creator AS secondCreator,day.notBefore,
         CASE WHEN f.id IS NULL THEN p.undoUntil ELSE max(p.undoUntil,f.undoUntil) END AS undoUntil
       FROM posts p LEFT JOIN post_pairs pair ON pair.firstId=p.id LEFT JOIN posts f ON f.id=pair.secondId
         LEFT JOIN post_days day ON day.postId=p.id
       WHERE p.state='queued' AND NOT EXISTS (SELECT 1 FROM post_pairs WHERE secondId=p.id)
-      ORDER BY p.scheduledAt IS NULL,p.scheduledAt,p.rowid`).all()
+      ORDER BY p.scheduledAt IS NULL,p.scheduledAt,p.id=?,p.rowid`).all(unpairedSecond)
     // Only the owner's changes may move other people's posts. A member
     // can redistribute their own fully managed automatic posts in daily mode.
     const fixed = []
@@ -245,7 +245,10 @@ export class Pipeline {
       // Member-triggered delivery drift can be corrected only on routes that
       // were actually sent. Keep other queues' reserved slots in place.
       const protectedTime = sentTo && routes.all(post.id,post.secondId).some(d => !sentTo.has(d.botId))
-      const preserveExisting = member && (!daily || post.creator !== member.id ||
+      // Pairing itself is an explicit schedule change for both selected posts.
+      // Later changes by a member must respect both creators' reservations.
+      const preserveExisting = member && (!daily ||
+        (post.id !== newPair && (post.creator !== member.id || (post.secondId && post.secondCreator !== member.id))) ||
         routes.all(post.id,post.secondId).some(d => !member.ids.has(d.botId)))
       // A pair sends two posts from one slot. Both count toward a daily limit.
       post.weight = post.secondId ? 2 : 1
@@ -373,6 +376,51 @@ export class Pipeline {
 
   pair(firstId, secondId, userId) {
     this.atomic(() => this.#link(firstId,secondId,this.scope(userId),false))
+  }
+
+  // The portal confirms two existing cards, in delivery order. Keep this
+  // separate from the short-lived capture prompt available to extension keys.
+  pairExisting({first,second}, userId) {
+    if (this.manualOnly) fail(409, 'Pairing requires automatic delivery.')
+    if (![first,second].every(p => typeof p?.id === 'string' && /^[a-f0-9-]{36}$/.test(p.id) &&
+        p.revisions && typeof p.revisions === 'object' && !Array.isArray(p.revisions)) || first.id === second.id) {
+      fail(400, 'Select two different posts to pair.')
+    }
+    this.atomic(() => {
+      const scope = this.scope(userId)
+      const paired = this.db.prepare('SELECT 1 FROM post_pairs WHERE firstId=? OR secondId=?')
+      const day = this.db.prepare('SELECT notBefore FROM post_days WHERE postId=?')
+      const route = this.db.prepare(`SELECT b.revision FROM permitted_deliveries d
+        JOIN bots b ON b.id=d.botId WHERE d.postId=? AND d.botId=?`)
+      const posts = [first,second].map(snapshot => {
+        const {id,revisions} = snapshot
+        const {post,visible,canManage} = this.requireAccess(id,scope)
+        if (!canManage) fail(403, 'Access to both posts and all their destinations is required.')
+        const choice = post.state === 'queued' ? day.get(id)?.notBefore ?? null : null
+        if (!['queued','held'].includes(post.state) || paired.get(id,id) || post.state !== snapshot.state ||
+            !!post.manual !== snapshot.manual || post.scheduledAt !== snapshot.scheduledAt || choice !== snapshot.dayChoice ||
+            !visible.length || visible.length !== Object.keys(revisions).length ||
+            visible.some(d => d.status !== 'pending' || !Object.hasOwn(revisions,d.botId) ||
+              revisions[d.botId] !== route.get(id,d.botId)?.revision)) {
+          fail(409, 'These posts changed or can no longer be paired. Review the pipeline again.')
+        }
+        return post
+      })
+      // A member's existing buffer slots are fixed. Never reuse a slot that
+      // would let the first post leave before the second undo window closes.
+      const ready = Math.max(...posts.map(p=>p.undoUntil))
+      const slot = posts.find(p=>p.state==='queued' && !p.manual && p.scheduledAt >= ready)?.scheduledAt ?? null
+      const ids = [first.id,second.id]
+      this.db.prepare('INSERT INTO post_pairs(firstId,secondId) VALUES(?,?)').run(...ids)
+      this.db.prepare("UPDATE posts SET state='queued',manual=0,scheduledAt=?,undoHash=NULL WHERE id IN (?,?)")
+        .run(slot,...ids)
+      this.db.prepare('UPDATE deliveries SET authorizedBy=? WHERE postId IN (?,?)').run(userId,...ids)
+      // Next day is a lower bound. Neither post should move before that date
+      // when paired, or lose it again if the pair is separated.
+      const latest = [first.dayChoice,second.dayChoice].filter(Boolean).sort().at(-1)
+      this.setDayChoice(ids,latest)
+      this.reschedule({member:scope.admin ? null : scope,newPair:first.id})
+    })
   }
 
   #link(firstId, secondId, scope, allowWeb) {
@@ -505,23 +553,37 @@ export class Pipeline {
     const scope = this.scope(userId)
     this.atomic(() => {
       if (body.unpair === true) {
-        const {post,canManage} = this.requireAccess(id,scope)
+        const {canManage} = this.requireAccess(id,scope)
         if (!canManage) fail(403, 'Access to the entire post is required.')
         const pair = this.visiblePair(id,scope)
-        if (!pair) fail(409, 'These posts are no longer paired.')
-        this.unlink(id)
-        if (pair.canManageOther) {
-          this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(pair.position===1 ? pair.secondId : pair.firstId)
+        const partnerId = pair?.position === 1 ? pair.secondId : pair?.firstId
+        if (!pair || (body.partnerId !== undefined && body.partnerId !== partnerId)) {
+          fail(409, 'These posts are no longer paired.')
         }
+        this.unlink(id)
+        if (pair.canManageOther) this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(partnerId)
         // A member releasing an existing reservation must explicitly
         // authorize the new slot, just as for an individual reschedule.
-        if (!scope.admin && (!this.config().daily || post.creator !== scope.id)) {
-          this.update(pair.canManageOther ? pair.secondId : id,{mode:'auto'},scope)
-        } else this.reschedule({member:scope.admin ? null : scope})
+        const release = pair.canManageOther ? pair.secondId : id
+        if (!scope.admin && (!this.config().daily || this.post(release).creator !== scope.id)) {
+          this.db.prepare('UPDATE posts SET scheduledAt=NULL WHERE id=?').run(release)
+          this.db.prepare("UPDATE deliveries SET authorizedBy=? WHERE postId=? AND status='pending'").run(userId,release)
+        }
+        // Break the shared-time tie by chosen order, even if the follower is older.
+        this.reschedule({member:scope.admin ? null : scope,unpairedSecond:pair.secondId})
       } else this.update(id,body,scope)
       // An old extension receipt cannot erase later portal decisions.
       this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(id)
     })
+  }
+
+  setDayChoice(ids,target) {
+    const set = this.db.prepare('INSERT INTO post_days(postId,notBefore) VALUES(?,?) ON CONFLICT(postId) DO UPDATE SET notBefore=excluded.notBefore')
+    const clear = this.db.prepare('DELETE FROM post_days WHERE postId=?')
+    for (const id of ids) {
+      if (target) set.run(id,target)
+      else clear.run(id)
+    }
   }
 
   // Next day and Earlier day keep a post automatic. Relay still picks its
@@ -530,24 +592,22 @@ export class Pipeline {
     const {daily} = this.config()
     if (!daily) fail(400, 'Turn on Spread over day to move posts between days.')
     if (!['next','previous','auto'].includes(day)) fail(400, 'Unknown day option.')
-    const firstId = this.db.prepare('SELECT firstId FROM post_pairs WHERE secondId=?').get(post.id)?.firstId
-    const lead = firstId ? this.post(firstId) : post
-    if (!canManage || (firstId && !this.access(scope,lead,this.db.prepare('SELECT botId FROM deliveries WHERE postId=?').all(lead.id))?.canManage)) {
+    const pair = this.db.prepare('SELECT * FROM post_pairs WHERE firstId=? OR secondId=?').get(post.id,post.id)
+    const other = pair && this.post(pair.firstId === post.id ? pair.secondId : pair.firstId)
+    if (!canManage || (other && !this.access(scope,other,this.db.prepare('SELECT botId FROM deliveries WHERE postId=?').all(other.id))?.canManage)) {
       fail(403, 'Access to the entire post is required.')
     }
     // Members may move only their own automatic posts, like any other daily reflow.
-    if (!scope.admin && lead.creator !== scope.id) fail(403, 'Only the owner can move other people’s posts between days.')
-    if (lead.state !== 'queued' || lead.manual || lead.scheduledAt === null) {
+    const posts = other ? [post,other] : [post]
+    if (!scope.admin && posts.some(p=>p.creator !== scope.id)) fail(403, 'Only the owner can move other people’s posts between days.')
+    if (posts.some(p=>p.state !== 'queued' || p.manual || p.scheduledAt === null)) {
       fail(409, 'Only posts with an automatic time can move between days.')
     }
     const today = localDate(daily.timeZone, this.now())
-    const current = localDate(daily.timeZone, lead.scheduledAt)
+    const current = localDate(daily.timeZone, post.scheduledAt)
     let target = day === 'auto' ? null : shiftDate(current, day === 'next' ? 1 : -1)
     if (target !== null && target <= today) target = null
-    if (target) {
-      this.db.prepare('INSERT INTO post_days(postId,notBefore) VALUES(?,?) ON CONFLICT(postId) DO UPDATE SET notBefore=excluded.notBefore')
-        .run(lead.id,target)
-    } else this.db.prepare('DELETE FROM post_days WHERE postId=?').run(lead.id)
+    this.setDayChoice(posts.map(p=>p.id),target)
     this.reschedule({member:scope.admin ? null : scope})
   }
 
