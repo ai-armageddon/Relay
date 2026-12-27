@@ -209,3 +209,29 @@ test('an expired scan or an account change invalidates the selection',async t=>{
   await request(scan(bot),revisions(bot),'denied')
   assert.equal(queue.bots().length,1)
 })
+
+test('newly discovered routes deliver only to the selected channel and forum topic',async t=>{
+  const {connect,request,queue,provider,calls,advance} = await fixture(t)
+  const channel = await connect(discord)
+  const parent = await connect(telegram)
+  const dc = await request(scan(channel),revisions(channel))
+  const tg = await request(scan(parent),{...revisions(parent),dedicated:true})
+  const d = await request(add(channel),{scanId:dc.scanId,ids:[news,'103']})
+  const g = await request(add(parent),{scanId:tg.scanId,ids:['41','42']})
+  const targets = [d.botIds[0],g.botIds[1]]
+  queue.changeAccess('member',targets)
+  const {post} = await request('posts',{url:'https://example.org/update'},200,'member')
+  const sent = []
+  provider['channels/'+news+'/messages'] = {id:'501'}
+  provider.sendMessage = body => {
+    sent.push([body.chat_id,body.message_thread_id])
+    return {message_id:502}
+  }
+  calls.length = 0
+  queue.deliveryEnabled = true
+  advance(60*60_000)
+  await queue.tick()
+  assert.equal(queue.post(post.id).state,'sent')
+  assert.deepEqual(calls.sort(),['channels/'+news+'/messages','sendMessage'])
+  assert.deepEqual(sent,[[telegram.target,42]])
+})
