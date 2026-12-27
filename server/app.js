@@ -260,6 +260,12 @@ export async function createApp(db, options) {
         accounts.revokeInvite(user,invite[1])
         return {}
       }
+      const discovery = path.match(/^\/api\/bots\/([a-f0-9-]+)\/(discover|add)$/)
+      if (method === 'POST' && discovery) {
+        const [,id,action] = discovery
+        if (action === 'discover') return queue.destinations.discover(id,body,user.id)
+        return queue.destinations.addDiscovered(id,body,user.id,record)
+      }
       if (method === 'POST' && ['/api/bots/telegram/chats','/api/bots/check'].includes(path)) {
         if (demo) fail(403, 'The demo uses sample destinations only.')
         const discover = path === '/api/bots/telegram/chats'
@@ -307,6 +313,7 @@ export async function createApp(db, options) {
       } else if (path === '/api/bots' && method === 'POST') {
         const botId = await queue.connect(body)
         record('destination.connected',{botId})
+        return {botId}
       } else if (/^\/api\/users\/[a-f0-9-]+$/.test(path) && method === 'DELETE') {
         const id = path.split('/').pop()
         const detail = memberDetail(id)

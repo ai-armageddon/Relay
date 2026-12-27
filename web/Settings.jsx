@@ -1,10 +1,11 @@
 import React, {useEffect, useRef, useState} from 'react'
-import { ArrowUpRight, Check, ChevronRight, Copy, History, Inbox, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Timer, Trash2, UserRound, Users } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, Copy, History, Inbox, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Search, Timer, Trash2, UserRound, Users } from 'lucide-react'
 import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
 import { MotionLayout } from './MotionLayout'
 import { ScheduleSettings, windowLabel } from './Daily'
 import { SendNowDialog } from './Board'
 import { PairPostsDialog } from './PairPosts'
+import { DiscoverDestinations } from './DiscoverDestinations'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
 
@@ -41,7 +42,10 @@ function BotAccounts() {
       </div>
       <ul className="account-destinations">
         {destinations.map(bot => <li className="row between" key={bot.id}>
-          <div><b>{bot.group}</b><small>{bot.target}</small></div>
+          <div className="destination-info"><b>{bot.group}</b><small>{bot.target}</small></div>
+          {!data.demo && accountId && platform === 'discord' &&
+            <button className="find-destinations" aria-haspopup="dialog" aria-label={'Find channels for '+bot.group}
+              onClick={()=>show('discover',{id:bot.id})}><Search size={14}/>Find channels</button>}
           <div className="row account-controls">
             {accountId && <button className="icon" aria-label={'Edit destination '+bot.group} title="Edit destination" onClick={()=>show('editDestination',{destination:bot})}><Pencil size={16}/></button>}
             <button className="icon" title={'Disconnect '+bot.group+' from '+name} onClick={()=>disconnect(bot)}><Trash2 size={17}/></button>
@@ -519,7 +523,7 @@ function EditAccount({account}) {
 }
 
 function BotForm({platform,account,editing}) {
-  const {data,submit,change,busy,close,clearError} = usePortal()
+  const {data,submit,change,busy,close,clearError,show} = usePortal()
   const discord = platform === 'discord'
   const finder = useRef(null)
   const confirm = useRef(null)
@@ -601,9 +605,13 @@ function BotForm({platform,account,editing}) {
         target:checked.target,threadId,revision:editing.revision,accountRevision:editing.accountRevision
       },'Destination updated')
     }
-    return submit('/bots','POST',{
+    const saved = await change('/bots','POST',{
       platform,...source,target:checked.target,...(!discord && {threadId})
     },data.demo ? 'Demo destination connected' : account ? 'Destination added' : 'Bot connected')
+    if (!saved) return
+    if (!data.demo && saved.botId && discord) {
+      show('discover',{id:saved.botId,added:true})
+    } else close()
   }
   const unchanged = editing && target.trim() === editing.target && topicText.trim() === initialTopic
   const ready = !stale && !unchanged && !invalidTopic && destination.ready && (data.demo || account || token.ready)
@@ -828,6 +836,7 @@ export function Modals() {
     case 'key': return <KeyDialog/>
     case 'add': return <Add/>
     case 'bot': return data.user.admin && <Bot accountId={modal.accountId}/>
+    case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>
     case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>
     case 'editDestination': return data.user.admin && <Dialog title="Edit destination">
       <BotForm platform={modal.destination.platform} account={modal.destination} editing={modal.destination}/>

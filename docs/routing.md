@@ -6,6 +6,16 @@ Open **Settings → Destinations** as the owner. **Connect bot** adds a Discord 
 
 Each queued post has its own destination buttons. Selected buttons are colored. Choose only the destinations that should receive this post. A new capture starts with all of the submitting account’s permitted destinations. Adding a connection later leaves existing posts untouched. If both a forum's parent and its topic are selected, that requests two deliveries. Deselect the parent for topic-only posting.
 
+## Find more destinations
+
+After saving a Discord channel in Relay, use the picker to add several more under the same bot. You can also reopen it from **Settings → Destinations** as the owner.
+
+- **Discord** — Select **Find channels** beside a channel in the intended server. Relay looks up the server from that channel and lists text and announcement channels the bot can see. Search by name, category or ID. [Discord’s channel list](https://docs.discord.com/developers/resources/guild#get-guild-channels) excludes threads. Use **Enter manually** for a thread. Check the bot’s send permissions separately.
+
+Check the destinations you want, then choose **Add** with the selected count. A scan alone adds nothing. Relay uses the saved bot and keeps the results available for five minutes. It saves the selection together, so a conflict leaves all the selected destinations unchanged. A failed scan leaves your original connection intact.
+
+Each new destination has its own edit and disconnect buttons, post selection and **Team** permissions. New owner posts include all connected destinations by default. Existing posts and member grants stay unchanged.
+
 ## Telegram forum topics
 
 For a new route on an existing bot, choose **Settings → Destinations → Add chat** under that account. For a new bot, use **Connect bot → Telegram**. Choose one method.

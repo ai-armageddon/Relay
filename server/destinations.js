@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
-import { BotError, checkIdentity } from './bots.js'
+import { BotError, checkIdentity, discoverDiscordChannels } from './bots.js'
 
 export function fail(status, message) {
   throw Object.assign(new Error(message), {status})
@@ -24,6 +24,7 @@ export function unseal(secret, key) {
 
 const label = (group, threadId) => threadId == null ? group : group + ' · Topic ' + threadId
 const stale = () => fail(409,'This connection changed. Refresh and review it again.')
+const scanLifetime = 5 * 60_000
 
 // A destination ID is a durable routing and permission key. Account credentials
 // live separately so adding a channel never copies its secret into the browser.
@@ -32,6 +33,7 @@ export class Destinations {
     this.queue = queue
     this.db = queue.db
     this.identity = identity
+    this.scans = new Map()
   }
 
   migrate() {
@@ -145,11 +147,78 @@ export class Destinations {
         this.db.prepare('UPDATE bot_accounts SET providerId=coalesce(providerId,?),revision=revision+1 WHERE id=?')
           .run(info.providerId ?? null,linked)
       }
-      const id = randomUUID()
-      this.db.prepare('INSERT INTO bots(id,accountId,platform,target,name,"group",threadId) VALUES(?,?,?,?,?,?,?)')
-        .run(id,linked,platform,info.target,info.name,info.group,info.threadId ?? null)
-      return id
+      return this.insert(linked,platform,info)
     })
+  }
+
+  insert(accountId,platform,info) {
+    const id = randomUUID()
+    this.db.prepare('INSERT INTO bots(id,accountId,platform,target,name,"group",threadId) VALUES(?,?,?,?,?,?,?)')
+      .run(id,accountId,platform,info.target,info.name,info.group,info.threadId ?? null)
+    return id
+  }
+
+  source(id, {revision,accountRevision}) {
+    const route = this.list().find(b=>b.id===id)
+    if (!route) fail(404,'Destination not found.')
+    if (route.revision !== revision || route.accountRevision !== accountRevision) stale()
+    return route
+  }
+
+  // Use the saved channel to select the server. Only accept choices from
+  // the provider response, never a client-supplied channel label or route.
+  async discover(id, input, owner) {
+    if (this.queue.demo) fail(403,'The demo uses sample destinations only.')
+    if (Object.keys(input).some(k=>!['revision','accountRevision'].includes(k))) {
+      fail(400,'Choose a saved destination.')
+    }
+    const source = this.source(id,input)
+    const {platform,target,accountId} = source
+    if (platform !== 'discord') fail(400,'Choose a saved Discord channel.')
+    const token = this.token(accountId)
+    let result
+    try {
+      result = await discoverDiscordChannels({token,target},this.queue.botFetch)
+    } catch (error) {
+      if (error instanceof BotError) fail(400,error.message)
+      throw error
+    }
+    this.source(id,source)
+    if (!this.queue.scope(owner).admin) fail(403,'Administrator access required.')
+    const choices = new Map()
+    for (const channel of result.channels) choices.set(channel.id,{target:channel.id,group:channel.name})
+    const scanId = randomUUID()
+    clearTimeout(this.scans.get(id)?.timer)
+    const timer = setTimeout(()=>this.scans.delete(id),scanLifetime).unref()
+    this.scans.set(id,{scanId,owner,source,choices,timer,expires:this.queue.now()+scanLifetime})
+    return {scanId,...result}
+  }
+
+  addDiscovered(id, input, owner, record) {
+    if (this.queue.demo) fail(403,'The demo uses sample destinations only.')
+    const {scanId,ids} = input
+    if (Object.keys(input).length !== 2 || !Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) {
+      fail(400,'Select one or more different destinations.')
+    }
+    const scan = this.scans.get(id)
+    if (!scan || scan.owner !== owner || scan.scanId !== scanId || scan.expires <= this.queue.now()) {
+      fail(409,'These results expired. Scan again before adding destinations.')
+    }
+    const botIds = this.queue.atomic(()=>{
+      const {accountId,platform,name} = this.source(id,scan.source)
+      const added = ids.map(choice=>{
+        const route = scan.choices.get(choice)
+        if (!route) fail(400,'Select only available destinations from these results.')
+        this.assertFree(platform,route)
+        return this.insert(accountId,platform,{...route,name})
+      })
+      this.db.prepare('UPDATE bot_accounts SET revision=revision+1 WHERE id=?').run(accountId)
+      for (const botId of added) record('destination.connected',{botId})
+      return added
+    })
+    clearTimeout(scan.timer)
+    this.scans.delete(id)
+    return {botIds}
   }
 
   assertIdle(accountId) {

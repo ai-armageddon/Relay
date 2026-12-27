@@ -1,0 +1,42 @@
+.account-destinations .destination-info { flex:1; min-width:0 }
+.account-destinations .find-destinations {
+  font-size:12.5px; font-weight:530; gap:5px; padding:7px 9px; border-radius:8px; color:#51565d;
+  white-space:nowrap; flex:none
+}
+.find-destinations:hover { background:var(--faint); color:#191b1e }
+dialog:has(.discovery) { width:min(510px,calc(100% - 32px)) }
+.discovery, .discovery-picker, .discovery-summary { display:grid; min-width:0; gap:13px }
+.discovery small, .discovery p { color:#5e6268; overflow-wrap:anywhere }
+.discovery-source { gap:11px; min-width:0; overflow-wrap:anywhere }
+.discovery-source svg { color:var(--brand) }
+.discovery-source small { margin-top:2px; font-variant-numeric:tabular-nums }
+.discovery-tools { margin-top:2px; font-size:13px; font-weight:550 }
+.discovery-picker { gap:9px }
+.discovery-search { position:relative }
+.discovery-search svg { position:absolute; top:50%; left:12px; transform:translateY(-50%); color:var(--muted); pointer-events:none }
+.discovery-search input { padding-left:36px }
+.discovery-list { max-height:min(34vh,305px); overflow:auto; overscroll-behavior:contain; border:1px solid var(--line); border-radius:11px }
+.discovery-list p { padding:15px }
+.discovery-option { display:flex; align-items:center; padding:10px 12px; gap:9px; font-weight:450; cursor:pointer; overflow-wrap:anywhere }
+.discovery-option + .discovery-option { border-top:1px solid var(--faint) }
+.discovery-option > span { min-width:0 }
+.discovery-option small { margin-top:2px; font-size:12px; font-variant-numeric:tabular-nums }
+.discovery-option svg { color:#747980 }
+.discovery input[type=checkbox] { flex:none }
+.discovery-option:hover { background:#f9f9f8 }
+.discovery-option:has(:checked) { background:#fff5f1 }
+.discovery-option:has(:disabled) { cursor:default; color:var(--muted) }
+.discovery-option:has(:disabled) b { color:inherit; font-weight:510 }
+.discovery-status { display:flex; align-items:center; margin-left:auto; gap:4px; color:#60656b; font-size:12px; flex:none }
+.discovery-status svg { color:#248656 }
+.discovery-summary { gap:4px }
+.discovery .form-footer { flex-wrap:wrap; align-items:center }
+.discovery .form-footer .small-link { margin-right:auto; font-size:13px; padding-block:6px }
+@media(max-width:560px) {
+  .account-destinations li:has(.find-destinations) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px }
+  .account-destinations .find-destinations { grid-row:2; justify-self:start; padding-left:0 }
+  .discovery-option { gap:7px; padding:10px }
+  .discovery-option > svg { display:none }
+  .discovery .form-footer .small-link { width:100%; justify-content:flex-start }
+  .discovery .form-footer .button { padding-inline:11px }
+}

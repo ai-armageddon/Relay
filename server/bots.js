@@ -19,6 +19,8 @@ function validateIdentity({ platform, token }) {
   }
 }
 
+const discordId = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value)
+
 function topicId(value) {
   if (value == null || value === '') return null
   const text = typeof value === 'string' ? value.trim() : value
@@ -37,7 +39,7 @@ export function validateBot(bot) {
   const topic = topicId(threadId)
   if (platform === 'discord') {
     if (topic != null) throw new BotError('Topic IDs apply only to Telegram forum groups.')
-    if (typeof target !== 'string' || !/^[1-9]\d{0,19}$/.test(target)) {
+    if (!discordId(target)) {
       throw new BotError('Enter a Discord channel ID or channel link.')
     }
   } else if (typeof target !== 'string' || !(/^-[1-9]\d{0,15}$/.test(target) && chatId(Number(target))) &&
@@ -159,6 +161,37 @@ export async function discoverTelegramChats({token, dedicated}, fetchImpl = fetc
   const updates = await request(bot, 'getUpdates', {limit:100,timeout:0}, fetchImpl)
   if (!Array.isArray(updates)) throw new BotError('Telegram did not return an update list. Enter the chat ID manually.')
   return {chats:chatChoices(updates), limited:updates.length >= 100}
+}
+
+function directoryName(value) {
+  if (typeof value !== 'string' || value.length > 256 || /[\p{Cc}\p{Bidi_Control}]/u.test(value)) return
+  return value.trim() || undefined
+}
+
+// Resolve the guild from a saved channel, never from a client-supplied server
+// ID. Discord lists visible guild channels here, excluding threads. Sending
+// still requires the bot's posting permission at delivery time.
+export async function discoverDiscordChannels({token, target}, fetchImpl = fetch) {
+  const bot = {platform:'discord',token,target}
+  validateBot(bot)
+  const source = await request(bot,'channels/'+target,undefined,fetchImpl)
+  const guildId = source.guild_id
+  if (source.id !== target || !discordId(guildId)) throw new BotError('Could not confirm the Discord server for this channel.')
+  const list = await request(bot,'guilds/'+guildId+'/channels',undefined,fetchImpl)
+  if (!Array.isArray(list)) throw new BotError('Discord did not return a channel list.')
+  const categories = new Map()
+  const channels = new Map()
+  for (const item of list) {
+    if (!discordId(item?.id) || (item.guild_id !== undefined && item.guild_id !== guildId)) continue
+    const name = directoryName(item.name)
+    if (!name) continue
+    if (item.type === 4) categories.set(item.id,name)
+    if ([0,5].includes(item.type) && !channels.has(item.id)) {
+      channels.set(item.id,{id:item.id,name,parent:item.parent_id})
+    }
+  }
+  return {guildId,channels:[...channels.values()].map(({id,name,parent}) =>
+    ({id,name,...(categories.has(parent) && {category:categories.get(parent)})}))}
 }
 
 // t.me links are parsed locally, never fetched. A topic root ends in its ID.

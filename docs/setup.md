@@ -62,6 +62,7 @@ You need a **Discord bot token** and the destination **channel ID or channel lin
 3. In the Discord client go to **User Settings → Advanced → Developer Mode**. Right-click the channel or long-press it on mobile, then choose **Copy Channel ID**. The server ID and a message ID are different. See [Discord’s ID instructions](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID).
 4. In Relay choose **Discord**. Paste the raw bot token without the `Bot` prefix, and the channel ID or a channel link in the form `https://discord.com/channels/<server-id>/<channel-id>`. Avoid using an application ID, client secret, webhook URL or personal account token.
 5. Select **Check destination**. Confirm the channel name, then click **Connect bot** to save. If the name is wrong, change the ID and check again.
+6. Relay opens **Find channels** for that server. Select any [additional channels](routing.md#find-more-destinations) to add or choose **Done** to keep just the first channel.
 
 ## Connect Telegram
 
