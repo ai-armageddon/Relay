@@ -148,24 +148,74 @@ function chatChoices(updates) {
   return chats
 }
 
-export async function discoverTelegramChats({token, dedicated}, fetchImpl = fetch) {
-  if (dedicated !== true) throw new BotError('Confirm this bot has no other update reader before looking for chats.')
+function discoveryBot(token, dedicated) {
+  if (dedicated !== true) throw new BotError('Confirm this bot has no other update reader before looking for chats or topics.')
   const bot = {platform:'telegram', token:typeof token === 'string' ? token.trim() : ''}
   validateTelegramToken(bot.token)
+  return bot
+}
+
+async function pendingUpdates(bot, fetchImpl) {
   const hook = await request(bot, 'getWebhookInfo', undefined, fetchImpl)
   if (hook?.url !== '') {
-    throw new BotError('Relay could not confirm this bot is free of webhooks. Keep the existing integration and enter a chat ID manually.')
+    throw new BotError('Relay could not confirm this bot is free of webhooks. Keep the existing integration and enter the ID manually.')
   }
   // One explicit, non-blocking read. Supplying offset could acknowledge or
   // discard updates. Supplying allowed_updates would change provider settings.
   const updates = await request(bot, 'getUpdates', {limit:100,timeout:0}, fetchImpl)
-  if (!Array.isArray(updates)) throw new BotError('Telegram did not return an update list. Enter the chat ID manually.')
+  if (!Array.isArray(updates)) throw new BotError('Telegram did not return an update list. Enter the ID manually.')
+  return updates
+}
+
+export async function discoverTelegramChats({token, dedicated}, fetchImpl = fetch) {
+  const updates = await pendingUpdates(discoveryBot(token,dedicated),fetchImpl)
   return {chats:chatChoices(updates), limited:updates.length >= 100}
 }
 
 function directoryName(value) {
   if (typeof value !== 'string' || value.length > 256 || /[\p{Cc}\p{Bidi_Control}]/u.test(value)) return
   return value.trim() || undefined
+}
+
+// The Bot API has no complete topic directory. Inspect only topic events in
+// this chat, in update order so that a rename or reopen supersedes an old one.
+export async function discoverTelegramTopics({token, target, dedicated}, fetchImpl = fetch) {
+  const bot = discoveryBot(token,dedicated)
+  const id = typeof target === 'string' && Number(target)
+  if (!chatId(id) || String(id) !== target) throw new BotError('Choose a connected Telegram group by its numeric ID.')
+  const chat = await request(bot, 'getChat', {chat_id:target}, fetchImpl)
+  const title = directoryName(chat?.title)
+  if (!title || chat.id !== id || chat.type !== 'supergroup' || chat.is_forum !== true) {
+    throw new BotError('Choose a Telegram supergroup with forum topics enabled.')
+  }
+  const updates = await pendingUpdates(bot,fetchImpl)
+  const topics = new Map()
+  const inForum = m => m?.chat?.id === id && m.chat.type === 'supergroup' && m.chat.is_forum !== false
+  const service = object => object && typeof object === 'object' && !Array.isArray(object)
+  for (const update of updates.slice(0,100)) {
+    const message = update?.message ?? update?.edited_message
+    if (!inForum(message)) continue
+    const {forum_topic_created:created,forum_topic_edited:edited,forum_topic_closed:closed,forum_topic_reopened:reopened} = message
+    if (message.is_topic_message !== true && ![created,edited,closed,reopened].some(service)) continue
+    // Only the creation message itself has a message ID equal to the topic
+    // ID. General (1) is already addressed by the parent chat.
+    const threadId = message.message_thread_id ?? (directoryName(created?.name) && message.message_id)
+    if (!Number.isInteger(threadId) || threadId <= 1 || threadId > 2147483647) continue
+    const topic = topics.get(threadId) ?? {threadId}
+    const name = directoryName(edited?.name ?? created?.name)
+    if (name) topic.name = name
+    // A direct command can reference the topic's creation message. Only use
+    // its original name as a fallback for the same verified thread and chat.
+    const root = message.reply_to_message
+    if (!topic.name && inForum(root) && root.message_id === threadId) {
+      const original = directoryName(root.forum_topic_created?.name)
+      if (original) topic.name = original
+    }
+    if (service(closed)) topic.closed = true
+    if (service(reopened)) delete topic.closed
+    topics.set(threadId,topic)
+  }
+  return {title,topics:[...topics.values()],limited:updates.length >= 100}
 }
 
 // Resolve the guild from a saved channel, never from a client-supplied server
@@ -289,7 +339,8 @@ export async function checkBot(input, fetchImpl = fetch) {
   if (bot.threadId != null && (chat.type !== 'supergroup' || chat.is_forum !== true)) {
     throw new BotError('Choose a Telegram forum supergroup for a topic destination.')
   }
-  return { ...me, group: chat.title, target: String(chat.id), ...(bot.threadId != null && {threadId:bot.threadId}) }
+  return { ...me, group: chat.title, target: String(chat.id), ...(bot.threadId != null && {threadId:bot.threadId}),
+    ...(bot.threadId == null && chat.type === 'supergroup' && chat.is_forum === true && {forum:true}) }
 }
 
 export async function sendPost(bot, post, fetchImpl = fetch) {

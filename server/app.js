@@ -52,6 +52,14 @@ export async function createApp(db, options) {
   const inbox = new TelegramInbox(queue, { fetch:options.botFetch, enabled:!!options.telegramInbox,
     identity:options.checkIdentity ?? (bot => checkIdentity(bot, options.botFetch)) })
   let findingChats = false
+  // A second getUpdates call can interrupt a running poll. Serialize the
+  // two lookup forms and inbox setup, and never poll an inbox bot here.
+  async function telegramLookup(token, action) {
+    if (findingChats) fail(409, 'A Telegram lookup is already running. Please wait.')
+    if (inbox.usesBot(token)) fail(409, 'The Telegram inbox reads this bot’s updates. Enter a chat ID or topic link manually.')
+    findingChats = true
+    try { return await action() } finally { findingChats = false }
+  }
   if (demo && !accounts.count()) await (await import('./demo.js')).seed(accounts, queue)
   let setupCode = options.setupCode
   if (setup) {
@@ -263,28 +271,26 @@ export async function createApp(db, options) {
       const discovery = path.match(/^\/api\/bots\/([a-f0-9-]+)\/(discover|add)$/)
       if (method === 'POST' && discovery) {
         const [,id,action] = discovery
-        if (action === 'discover') return queue.destinations.discover(id,body,user.id)
+        if (action === 'discover') return queue.destinations.discover(id,body,user.id,telegramLookup)
         return queue.destinations.addDiscovered(id,body,user.id,record)
       }
       if (method === 'POST' && ['/api/bots/telegram/chats','/api/bots/check'].includes(path)) {
         if (demo) fail(403, 'The demo uses sample destinations only.')
-        const discover = path === '/api/bots/telegram/chats'
-        if (discover && findingChats) fail(409, 'A chat lookup is already running. Please wait.')
-        if (discover) findingChats = true
         try {
-          if (discover) return await discoverTelegramChats(queue.destinations.resolve({...body,platform:'telegram'}), options.botFetch)
-          const {group,target,threadId} = await queue.destinations.verify(queue.destinations.resolve(body))
-          return {group,target,...(threadId!=null && {threadId})}
+          if (path === '/api/bots/telegram/chats') {
+            const input = queue.destinations.resolve({...body,platform:'telegram'})
+            return await telegramLookup(input.token,()=>discoverTelegramChats(input,options.botFetch))
+          }
+          const {group,target,threadId,forum} = await queue.destinations.verify(queue.destinations.resolve(body))
+          return {group,target,...(threadId!=null && {threadId}),...(forum && {forum:true})}
         } catch (e) {
           if (e.status) throw e
           fail(400, e instanceof BotError ? e.message : 'Could not check this destination. Try again.')
-        } finally {
-          if (discover) findingChats = false
         }
       }
       // Owner-only. The token stays on the server, like every other bot credential.
       if (path === '/api/telegram-inbox') {
-        if (method === 'POST') return await inbox.connect(user,body)
+        if (method === 'POST') return telegramLookup(null,()=>inbox.connect(user,body))
         if (method === 'PATCH') { inbox.update(user,body); return {} }
         if (method === 'DELETE') { inbox.disconnect(user); return {} }
       }

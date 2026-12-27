@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
-import { BotError, checkIdentity, discoverDiscordChannels } from './bots.js'
+import { BotError, checkIdentity, discoverDiscordChannels, discoverTelegramTopics } from './bots.js'
 
 export function fail(status, message) {
   throw Object.assign(new Error(message), {status})
@@ -165,20 +165,22 @@ export class Destinations {
     return route
   }
 
-  // Use the saved channel to select the server. Only accept choices from
-  // the provider response, never a client-supplied channel label or route.
-  async discover(id, input, owner) {
+  // Only an existing destination can select the server/chat and bot. Hold a
+  // short-lived list of provider-confirmed choices so saving needs no second
+  // Telegram poll and the browser cannot supply names, credentials or routes.
+  async discover(id, input, owner, telegramLookup) {
     if (this.queue.demo) fail(403,'The demo uses sample destinations only.')
-    if (Object.keys(input).some(k=>!['revision','accountRevision'].includes(k))) {
+    if (Object.keys(input).some(k=>!['revision','accountRevision','dedicated'].includes(k))) {
       fail(400,'Choose a saved destination.')
     }
     const source = this.source(id,input)
     const {platform,target,accountId} = source
-    if (platform !== 'discord') fail(400,'Choose a saved Discord channel.')
     const token = this.token(accountId)
     let result
     try {
-      result = await discoverDiscordChannels({token,target},this.queue.botFetch)
+      result = platform === 'discord'
+        ? await discoverDiscordChannels({token,target},this.queue.botFetch)
+        : await telegramLookup(token,()=>discoverTelegramTopics({token,target,dedicated:input.dedicated},this.queue.botFetch))
     } catch (error) {
       if (error instanceof BotError) fail(400,error.message)
       throw error
@@ -186,7 +188,13 @@ export class Destinations {
     this.source(id,source)
     if (!this.queue.scope(owner).admin) fail(403,'Administrator access required.')
     const choices = new Map()
-    for (const channel of result.channels) choices.set(channel.id,{target:channel.id,group:channel.name})
+    if (platform === 'discord') {
+      for (const channel of result.channels) choices.set(channel.id,{target:channel.id,group:channel.name})
+    } else {
+      for (const {threadId,name,closed} of result.topics) {
+        if (!closed) choices.set(String(threadId),{target,threadId,group:label(name ? result.title+' · '+name : result.title,threadId)})
+      }
+    }
     const scanId = randomUUID()
     clearTimeout(this.scans.get(id)?.timer)
     const timer = setTimeout(()=>this.scans.delete(id),scanLifetime).unref()

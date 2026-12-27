@@ -21,6 +21,7 @@ function BotAccounts() {
   return Array.from(accounts, ([id,destinations]) => {
     const {accountId,platform,name} = destinations[0]
     const heading = brand(platform)+' · '+name
+    const find = platform === 'discord' ? 'Find channels' : 'Find topics'
     function disconnect(bot) {
       const effect = destinations.length === 1
         ? 'This is the last destination for '+heading+'. Relay will also disconnect this bot account.'
@@ -41,11 +42,11 @@ function BotAccounts() {
         </div>}
       </div>
       <ul className="account-destinations">
-        {destinations.map(bot => <li className="row between" key={bot.id}>
+        {destinations.map((bot,index) => <li className="row between" key={bot.id}>
           <div className="destination-info"><b>{bot.group}</b><small>{bot.target}</small></div>
-          {!data.demo && accountId && platform === 'discord' &&
-            <button className="find-destinations" aria-haspopup="dialog" aria-label={'Find channels for '+bot.group}
-              onClick={()=>show('discover',{id:bot.id})}><Search size={14}/>Find channels</button>}
+          {!data.demo && accountId && (platform === 'discord' || index === destinations.findIndex(d=>d.target===bot.target)) &&
+            <button className="find-destinations" aria-haspopup="dialog" aria-label={find+' for '+bot.group}
+              onClick={()=>show('discover',{id:bot.id})}><Search size={14}/>{find}</button>}
           <div className="row account-controls">
             {accountId && <button className="icon" aria-label={'Edit destination '+bot.group} title="Edit destination" onClick={()=>show('editDestination',{destination:bot})}><Pencil size={16}/></button>}
             <button className="icon" title={'Disconnect '+bot.group+' from '+name} onClick={()=>disconnect(bot)}><Trash2 size={17}/></button>
@@ -522,14 +523,14 @@ function EditAccount({account}) {
   </Dialog>
 }
 
-function BotForm({platform,account,editing}) {
+function BotForm({platform,account,editing,initialTarget=''}) {
   const {data,submit,change,busy,close,clearError,show} = usePortal()
   const discord = platform === 'discord'
   const finder = useRef(null)
   const confirm = useRef(null)
   const [dedicated,setDedicated] = useState(false)
   const [result,setResult] = useState(null)
-  const [target,setTarget] = useState(editing?.target ?? '')
+  const [target,setTarget] = useState(editing?.target ?? initialTarget)
   const [checked,setChecked] = useState(null)
   const [looking,setLooking] = useState(false)
 
@@ -545,7 +546,7 @@ function BotForm({platform,account,editing}) {
   const destination = useBotEntry(value => {
     setTarget(value)
     resetCheck()
-  },editing?.target ?? '')
+  },editing?.target ?? initialTarget)
   const topic = useBotEntry(value => {
     setTopicText(value)
     resetCheck()
@@ -609,7 +610,7 @@ function BotForm({platform,account,editing}) {
       platform,...source,target:checked.target,...(!discord && {threadId})
     },data.demo ? 'Demo destination connected' : account ? 'Destination added' : 'Bot connected')
     if (!saved) return
-    if (!data.demo && saved.botId && discord) {
+    if (!data.demo && saved.botId && (discord || checked.forum || threadId)) {
       show('discover',{id:saved.botId,added:true})
     } else close()
   }
@@ -668,14 +669,14 @@ function BotForm({platform,account,editing}) {
   </div>
 }
 
-function Bot({accountId}) {
+function Bot({accountId,initialTarget}) {
   const {busy, clearError, data} = usePortal()
   const [platform,setPlatform] = useState('discord')
   if (accountId) {
     const account = data.bots.find(bot=>bot.accountId===accountId)
     if (!account) return <Dialog title="Connection unavailable"><p>This account is no longer connected. Close the dialog and review your destinations.</p></Dialog>
     return <Dialog title={addLabel(account.platform)}>
-      <BotForm key={accountId+'-'+account.accountRevision} platform={account.platform} account={account}/>
+      <BotForm key={accountId+'-'+account.accountRevision} platform={account.platform} account={account} initialTarget={initialTarget}/>
     </Dialog>
   }
   return <Dialog title="Connect a bot">
@@ -772,7 +773,7 @@ function ConnectInbox() {
         </label>)}
         <label className="row check"><input type="checkbox" checked={useFxTwitter} onChange={e => setFx(e.target.checked)}/>Use FXTwitter links</label>
       </fieldset>
-      <p className="access-warning">Relay reads and confirms every update this bot receives, so other apps reading the same bot stop getting messages. <b>Find chat ID</b> won’t work for this bot while the inbox is connected. Group messages are ignored.</p>
+      <p className="access-warning">Relay reads and confirms every update this bot receives, so other apps reading the same bot stop getting messages. <b>Find chat ID</b> and <b>Find topics</b> won’t work for this bot while the inbox is connected. Group messages are ignored.</p>
       <label className="row check"><input type="checkbox" required checked={dedicated} disabled={busy} onChange={e => {setDedicated(e.target.checked);clearError()}}/>No other app reads this bot’s updates.</label>
       <Footer label="Connect inbox" disabled={!dedicated || (source === 'token' && !token.ready)}/>
     </form>
@@ -835,7 +836,7 @@ export function Modals() {
   switch (modal.type) {
     case 'key': return <KeyDialog/>
     case 'add': return <Add/>
-    case 'bot': return data.user.admin && <Bot accountId={modal.accountId}/>
+    case 'bot': return data.user.admin && <Bot accountId={modal.accountId} initialTarget={modal.initialTarget}/>
     case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>
     case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>
     case 'editDestination': return data.user.admin && <Dialog title="Edit destination">

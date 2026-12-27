@@ -73,6 +73,7 @@ You need a **Telegram bot token** and a **group or channel destination**. Person
 3. In Relay choose **Telegram** and enter the token. For a public group or channel use its `@username` or `https://t.me/public_name`. For a private group or channel use its negative numeric ID, including the minus sign. Invite links and individual user IDs are unsupported.
 4. If you need the numeric ID, follow [Find chat ID](#find-chat-id). Otherwise skip discovery entirely.
 5. Select **Check destination**. Confirm the destination name, then choose **Connect bot**. Relay saves the resolved numeric chat ID to prevent duplicate connections by name and number.
+6. For a forum, Relay offers [Find topics](routing.md#find-more-destinations). Choose **Done** to skip it. If you only want topic deliveries, you can connect a topic link first and add more topics without connecting the main chat.
 
 ### Find chat ID
 
@@ -89,7 +90,7 @@ The administrator’s browser sends the token in a POST body to the owner’s Re
 
 The owner can add posts by sending links to a private Telegram bot, as well as through the portal and Chrome. Only the administrator can set this up, and only one Telegram account can be linked.
 
-1. Create a bot in [@BotFather](https://t.me/BotFather) or use one you already control. Use a **dedicated** bot. Relay reads and confirms every update the bot receives, so another app polling the same bot stops getting its messages. Relay refuses a bot that has a webhook. A bot that also posts to your destinations works, but **Find chat ID** won’t work for it while the inbox is connected.
+1. Create a bot in [@BotFather](https://t.me/BotFather) or use one you already control. Use a **dedicated** bot. Relay reads and confirms every update the bot receives, so another app polling the same bot stops getting its messages. Relay refuses a bot that has a webhook. A bot that also posts to your destinations works, but **Find chat ID** and **Find topics** won’t work for it while the inbox is connected.
 2. Open **Settings → Telegram inbox → Connect bot**. Choose a saved Telegram bot or paste a token, decide whether new posts start **on hold** (the default) or go straight into the queue for your destinations, and confirm that no other app reads the bot. Relay checks the bot with `getMe` and `getWebhookInfo` without sending a message, then stores the token encrypted with `bot.key`, like other bot tokens.
 3. Relay shows a one-time `t.me` link, valid for 15 minutes. Open it from your own Telegram account and press **Start**. The bot confirms the link. Whoever opens the link first is linked, so keep it private. **Relink** creates a new one, and the account that opens it replaces the previous one.
 4. Send the bot links to posts on X, up to 10 per message. X, Twitter and FXTwitter links work, including bare `x.com/...` addresses and forwarded messages. With one link, any other text in the message is saved as the post’s text. The bot replies with what it added, what was already in Relay and what it couldn’t use. FXTwitter links are used by default, matching the extension.

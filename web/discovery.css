@@ -5,7 +5,7 @@
 }
 .find-destinations:hover { background:var(--faint); color:#191b1e }
 dialog:has(.discovery) { width:min(510px,calc(100% - 32px)) }
-.discovery, .discovery-picker, .discovery-summary { display:grid; min-width:0; gap:13px }
+.discovery, .topic-consent, .discovery-picker, .discovery-summary { display:grid; min-width:0; gap:13px }
 .discovery small, .discovery p { color:#5e6268; overflow-wrap:anywhere }
 .discovery-source { gap:11px; min-width:0; overflow-wrap:anywhere }
 .discovery-source svg { color:var(--brand) }
@@ -30,8 +30,11 @@ dialog:has(.discovery) { width:min(510px,calc(100% - 32px)) }
 .discovery-status { display:flex; align-items:center; margin-left:auto; gap:4px; color:#60656b; font-size:12px; flex:none }
 .discovery-status svg { color:#248656 }
 .discovery-summary { gap:4px }
+.discovery-summary small + small { color:#854219 }
 .discovery .form-footer { flex-wrap:wrap; align-items:center }
 .discovery .form-footer .small-link { margin-right:auto; font-size:13px; padding-block:6px }
+.topic-consent .check { align-items:flex-start }
+.topic-consent input { margin-top:2px }
 @media(max-width:560px) {
   .account-destinations li:has(.find-destinations) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px }
   .account-destinations .find-destinations { grid-row:2; justify-self:start; padding-left:0 }

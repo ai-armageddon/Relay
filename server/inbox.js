@@ -85,6 +85,13 @@ export class TelegramInbox {
     return this.db.prepare('SELECT * FROM telegram_inbox WHERE id=1').get() ?? null
   }
 
+  usesBot(token) {
+    const row = this.row()
+    if (!row || typeof token !== 'string') return false
+    // A rotated Telegram token retains its numeric bot ID.
+    return row.providerId === token.trim().split(':')[0] || unseal(row.secret,this.queue.key) === token.trim()
+  }
+
   requireAdmin(actor) {
     if (!actor?.admin || !this.db.prepare('SELECT 1 FROM accounts WHERE id=? AND admin=1').get(actor.id)) {
       fail(403, 'Administrator access required.')

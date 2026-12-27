@@ -82,7 +82,7 @@ To upgrade, use the matching server and portal build, reload the updated unpacke
 - **Telegram** — Create the bot with [BotFather](https://t.me/BotFather), add it to the destination and grant posting permission. Supply its bot token and a negative numeric group or channel ID, or a public `@username`. Relay saves the resolved chat ID. See the [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).
 - **Telegram inbox** — The owner can also add posts by sending links to a dedicated Telegram bot in a private chat. Connect it in **Settings → Telegram inbox** and open the one-time link from your Telegram account. See [the Telegram inbox guide](docs/setup.md#telegram-inbox).
 
-After connecting a Discord channel, you can [find more destinations](docs/routing.md#find-more-destinations) and add several at once. Open **Settings → Destinations → Find channels** to scan again.
+After connecting a Discord channel or a Telegram forum, you can [find more destinations](docs/routing.md#find-more-destinations) and add several at once. Open **Settings → Destinations → Find channels** or **Find topics** to scan again. Telegram results depend on recent bot activity.
 
 The portal checks bot identity and destination visibility before saving. It sends no test message. Actual delivery requires posting permissions. Use the pencil beside an account or destination to edit it. Review pending routing changes before saving. Bot credentials belong in the portal only.
 

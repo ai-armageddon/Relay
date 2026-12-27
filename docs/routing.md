@@ -8,9 +8,12 @@ Each queued post has its own destination buttons. Selected buttons are colored. 
 
 ## Find more destinations
 
-After saving a Discord channel in Relay, use the picker to add several more under the same bot. You can also reopen it from **Settings → Destinations** as the owner.
+After saving your first destination in Relay, use the picker to add several more under the same bot. You can also reopen it from **Settings → Destinations** as the owner.
 
 - **Discord** — Select **Find channels** beside a channel in the intended server. Relay looks up the server from that channel and lists text and announcement channels the bot can see. Search by name, category or ID. [Discord’s channel list](https://docs.discord.com/developers/resources/guild#get-guild-channels) excludes threads. Use **Enter manually** for a thread. Check the bot’s send permissions separately.
+- **Telegram** — Select **Find topics** beside a saved forum. If no other app reads this bot’s updates, check the box and choose **Scan topics**. Relay checks the saved forum and reads up to 100 [pending updates](https://core.telegram.org/bots/api#getupdates) without acknowledging them. The scan can find topic activity, creation and rename events. Some topics appear by ID only. General uses the main chat. A topic marked closed cannot be added from the list.
+
+Telegram does not provide a full topic directory to bots. If a topic is missing, send `/relay@YourBot` with the actual bot username in that topic, then choose **Scan again**. If the first 100 updates are full, use a topic link instead. Use **Enter manually** for a shared bot, a webhook or a bot connected to Relay’s Telegram inbox. Scans never send messages or change Telegram topics.
 
 Check the destinations you want, then choose **Add** with the selected count. A scan alone adds nothing. Relay uses the saved bot and keeps the results available for five minutes. It saves the selection together, so a conflict leaves all the selected destinations unchanged. A failed scan leaves your original connection intact.
 
