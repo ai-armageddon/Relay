@@ -20,7 +20,9 @@ export async function seed(accounts, queue) {
     queue.db.prepare('UPDATE posts SET avatarUrl=?,imageUrl=? WHERE id=?').run('sample:' + avatar, image == null ? '' : 'sample:' + image, post.id)
     if (i === samples.length - 1) {
       queue.db.prepare("UPDATE posts SET state='sent',scheduledAt=NULL,completedAt=? WHERE id=?").run(Date.now() - 3600000, post.id)
-      queue.db.prepare("UPDATE deliveries SET status='sent' WHERE postId=?").run(post.id)
+      queue.db.prepare(`UPDATE deliveries AS d SET status='sent',sentMessageId='simulated',sentAt=p.completedAt,
+        sentLabel=b."group",sentTarget=b.target,sentAccountId=b.accountId
+        FROM posts p, bots b WHERE d.postId=p.id AND d.botId=b.id AND p.id=?`).run(post.id)
     }
   }
   const first = Math.ceil((Date.now() + 12 * 60000) / 900000) * 900000

@@ -63,10 +63,21 @@ export class PostReader {
       db.exec(`ALTER TABLE deliveries ADD COLUMN historyAt INTEGER;
         UPDATE deliveries SET historyAt=(SELECT completedAt FROM posts WHERE id=postId AND state='sent');`)
     }
+    // Older sends have no provider ID. Never reconstruct it from a URL or use
+    // the current route as a substitute for the original chat.
+    if (!db.prepare("PRAGMA table_info(deliveries)").all().some(c=>c.name==='sentMessageId')) {
+      db.exec(`ALTER TABLE deliveries ADD COLUMN sentMessageId TEXT;
+        ALTER TABLE deliveries ADD COLUMN sentAccountId TEXT;
+        ALTER TABLE deliveries ADD COLUMN sentTarget TEXT;
+        ALTER TABLE deliveries ADD COLUMN sentAt INTEGER;
+        ALTER TABLE deliveries ADD COLUMN deletedAt INTEGER;`)
+    }
     db.exec(`CREATE INDEX IF NOT EXISTS active_posts ON posts(url,id) WHERE state!='sent';
       CREATE INDEX IF NOT EXISTS pending_routes ON deliveries(postId,botId) WHERE status IN ('pending','failed');
       CREATE INDEX IF NOT EXISTS sent_posts ON posts(state,completedAt,id) WHERE state='sent';
       CREATE INDEX IF NOT EXISTS sent_routes ON deliveries(botId,historyAt,postId) WHERE historyAt IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS deleted_messages ON deliveries(deletedAt) WHERE deletedAt IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS deleted_routes ON deliveries(botId,deletedAt) WHERE deletedAt IS NOT NULL;
       CREATE TRIGGER IF NOT EXISTS history_time AFTER UPDATE OF state,completedAt ON posts
       WHEN new.state='sent' OR old.state='sent' BEGIN
         UPDATE deliveries SET historyAt=CASE WHEN new.state='sent' THEN new.completedAt END
@@ -79,7 +90,8 @@ export class PostReader {
   }
 
   *visible(scope, rows) {
-    const routes = this.db.prepare(`SELECT d.botId,d.status,d.error,b.platform,b.revision,COALESCE(d.sentLabel,b."group") AS "group"
+    const routes = this.db.prepare(`SELECT d.botId,d.status,d.error,b.platform,b.revision,COALESCE(d.sentLabel,b."group") AS "group",
+      d.sentAt,d.sentAccountId,d.sentTarget,d.sentMessageId,d.deletedAt,b.accountId
       FROM deliveries d JOIN bots b ON b.id=d.botId WHERE d.postId=? ORDER BY b.rowid`)
     for (const post of rows) {
       const access = this.queue.access(scope,post,routes.all(post.id))
@@ -92,7 +104,16 @@ export class PostReader {
         view.completedAt ??= view.scheduledAt ?? view.createdAt
         view.scheduledAt = null
       }
-      yield {...parseLinks(view), manual:!!view.manual, deliveries:visible, canManage}
+      const deliveries = visible.map(row => {
+        const {botId,status,error,platform,revision,group,deletedAt} = row
+        const delivery = {botId,status,error,platform,revision,group}
+        if (deletedAt != null) delivery.deletedAt = deletedAt
+        else if (scope.admin && view.state === 'sent' && status === 'sent') {
+          delivery.deletion = {blocked:this.queue.deletionBlock(row),target:row.sentTarget,sentAt:row.sentAt}
+        }
+        return delivery
+      })
+      yield {...parseLinks(view), manual:!!view.manual, deliveries, canManage}
     }
   }
 
@@ -113,7 +134,14 @@ export class PostReader {
           SELECT max(completedAt) FROM posts WHERE state='sent')`).get()
       : [...scope.ids].map(id=>[id,latest.get(id,id)])
     const partial = active.filter(post=>post.state==='sent').map(p=>[p.id,p.completedAt,p.deliveries])
-    const historyVersion = createHash('sha256').update(JSON.stringify([head,partial])).digest('base64url')
+    // A deletion can change an older page. Only check visible destinations.
+    const lastDelete = this.db.prepare(`SELECT max(deletedAt),count(*) FROM deliveries WHERE botId=? AND deletedAt=(
+      SELECT max(deletedAt) FROM deliveries WHERE botId=? AND deletedAt IS NOT NULL)`)
+    const deleted = scope.admin
+      ? this.db.prepare(`SELECT max(deletedAt),count(*) FROM deliveries WHERE deletedAt=(
+          SELECT max(deletedAt) FROM deliveries WHERE deletedAt IS NOT NULL)`).get()
+      : [...scope.ids].map(id=>lastDelete.get(id,id))
+    const historyVersion = createHash('sha256').update(JSON.stringify([head,partial,deleted])).digest('base64url')
     if (historyOnly) return {posts:[],historyVersion}
     // Insert both cards at the first post's slot, even if another row has
     // the same time. Never disclose the existence of a hidden counterpart.

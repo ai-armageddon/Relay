@@ -1,10 +1,57 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
-import { Check, ChevronDown, History, RotateCw, Search, X } from 'lucide-react'
-import { Author, BrandIcon, CardBody, brand, usePortal, when } from './shared'
+import { Check, ChevronDown, History, Info, RotateCw, Search, Trash2, X } from 'lucide-react'
+import { Author, BrandIcon, CardBody, Dialog, PostLinks, brand, isSample, usePortal, when } from './shared'
+
+function DeleteMessage({post,onDeleted}) {
+  const {data,busy,close,change,clearError} = usePortal()
+  const available = post.deliveries.filter(d=>d.deletion && !d.deletion.blocked)
+  const [selected,setSelected] = useState(available.length === 1 ? available[0].botId : null)
+  const copy = available.find(d=>d.botId===selected)
+  async function remove() {
+    if (!copy || busy) return
+    const path = '/history/'+post.id+'/deliveries/'+copy.botId
+    const result = await change(path,'DELETE',{confirm:true},data.demo ? 'Simulated deletion complete' : 'Message deleted from '+brand(copy.platform))
+    if (result) {
+      onDeleted(copy.botId,result.deletedAt)
+      close()
+    }
+  }
+  return <Dialog title={available.length ? 'Delete bot message?' : 'Deletion unavailable'}>
+    <div className="send-summary">
+      <Author post={post}/>
+      {isSample(post) ? <p>{post.text}</p> : <PostLinks post={post}/>}
+      <small>Sent · {when(copy?.deletion.sentAt ?? post.completedAt)}</small>
+    </div>
+    <fieldset className="delete-copies" disabled={busy}>
+      <legend>{available.length ? 'Delete from one destination' : 'Sent destinations'}</legend>
+      {post.deliveries.map(({botId,platform,group,deletion,deletedAt})=>{
+        const blocked = deletedAt != null ? 'Deleted '+when(deletedAt) : deletion?.blocked
+        return <label key={botId} className={platform}>
+          {available.length > 0 && <input type="radio" name="destination" disabled={!!blocked || !deletion}
+            checked={copy?.botId===botId} onChange={()=>{clearError();setSelected(botId)}}/>}
+          <BrandIcon platform={platform}/>
+          <span>{brand(platform)} · {group}
+            {deletion?.target && !data.demo && <small>{platform==='discord' ? 'Channel' : 'Chat'} ID {deletion.target}</small>}
+            {blocked && <small>{blocked}</small>}
+          </span>
+        </label>
+      })}
+    </fieldset>
+    {!!available.length && <p>{data.demo ? 'This demo simulates deletion. No real messages will change.' :
+      'This permanently deletes the bot’s message from the selected chat. The original post, other copies and Relay’s history stay intact.'}</p>}
+    <footer className="form-footer">
+      <button className="button" onClick={close} disabled={busy}>{available.length ? 'Cancel' : 'Done'}</button>
+      {!!available.length && <button className="button destructive" disabled={!copy || busy} onClick={remove}>
+        <Trash2 size={15}/>{busy ? 'Deleting…' : 'Delete message'}
+      </button>}
+    </footer>
+  </Dialog>
+}
 
 const HistoryItem = memo(function HistoryItem({post,show}) {
   const preview = () => show('preview',{post})
+  const canDelete = post.deliveries.some(d=>d.deletion && !d.deletion.blocked)
   return <article className="card sent">
     <div className="card-content">
       <Author post={post} onPreview={preview}/>
@@ -14,10 +61,15 @@ const HistoryItem = memo(function HistoryItem({post,show}) {
           <Check size={16} aria-hidden="true"/>{when(post.completedAt)}
         </time>
         <div className="row badges">{post.deliveries.map(d =>
-          <span className={d.platform} title={brand(d.platform)+' · '+d.group} key={d.botId}>
-            <BrandIcon platform={d.platform}/>{d.group}
+          <span className={d.platform+(d.deletedAt != null ? ' removed' : '')}
+            title={brand(d.platform)+' · '+d.group+(d.deletedAt != null ? ' · Deleted '+when(d.deletedAt) : '')} key={d.botId}>
+            <BrandIcon platform={d.platform}/>{d.group}{d.deletedAt != null && ' · Deleted'}
           </span>
         )}</div>
+        {post.deliveries.some(d=>d.deletion) && <button className="delete-copy" aria-haspopup="dialog"
+          onClick={()=>show('deleteMessage',{postId:post.id})}>
+          {canDelete ? <><Trash2 size={14}/>Delete message</> : <><Info size={14}/>Deletion unavailable</>}
+        </button>}
       </div>
     </div>
   </article>
@@ -68,7 +120,14 @@ function HistoryResults({query,clear}) {
   },[changed,load,error,query,page,modal,version])
 
   const count = page?.posts.length || 0
+  const review = modal?.type==='deleteMessage' && data.user.admin && page?.posts.find(p=>p.id===modal.postId)
+  function markDeleted(botId,deletedAt) {
+    // Keep the current search, scroll position and any expanded pages.
+    setPage(previous=>({...previous,posts:previous.posts.map(p=>p.id!==review.id ? p :
+      {...p,deliveries:p.deliveries.map(d=>d.botId!==botId ? d : {...d,deletion:undefined,deletedAt})})}))
+  }
   return <>
+    {review && <DeleteMessage post={review} onDeleted={markDeleted}/>}
     <div className="row between history-status">
       <span role="status">{load && !load.before ? query ? 'Searching…' : 'Loading history…'
         : count ? count + (count === 1 ? ' post' : ' posts') + ' shown · Newest first' : ''}</span>

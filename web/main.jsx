@@ -231,7 +231,9 @@ function App() {
       if (message) notify(message)
       return response
     } catch (e) {
-      const msg = e.message === 'Failed to fetch' ? 'Cannot reach the server. Try again.' : e.message
+      const msg = !e.status && method === 'DELETE' && path.startsWith('/history/')
+        ? 'Deletion was not confirmed. Check the original chat before retrying.'
+        : e.message === 'Failed to fetch' ? 'Cannot reach the server. Try again.' : e.message
       if (path.endsWith('/send-now')) {
         setModal(null)
         notify(e.status ? msg : 'Delivery was not confirmed. Check History and the destination before retrying.',true)

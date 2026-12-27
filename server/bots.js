@@ -59,7 +59,7 @@ function providerError(service, status, retryAfter) {
   return new BotError(`${service} did not confirm the request. Check the destination before retrying.`)
 }
 
-async function request(bot, path, body, fetchImpl, { timeout = 12_000, signal } = {}) {
+async function request(bot, path, body, fetchImpl, { timeout = 12_000, signal, method = body ? 'POST' : 'GET' } = {}) {
   const discord = bot.platform === 'discord'
   const service = discord ? 'Discord' : 'Telegram'
   const url = discord
@@ -76,19 +76,21 @@ async function request(bot, path, body, fetchImpl, { timeout = 12_000, signal } 
   let data
   try {
     response = await fetchImpl(url, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers,
       body: JSON.stringify(body),
       redirect: 'error',
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
     })
+    // Discord confirms a single deletion with an empty 204 response.
+    if (method === 'DELETE' && response.status === 204) return true
     data = await response.json().catch(() => null)
   } catch {
     // Network exceptions may contain Telegram's token-bearing request URL.
     throw new BotError(`Could not reach ${service}. Check the destination before retrying.`)
   }
 
-  if (!response.ok || !data || (!discord && data.ok !== true)) {
+  if (!response.ok || !data || method === 'DELETE' || (!discord && data.ok !== true)) {
     const status = response.ok ? data?.error_code : response.status
     const retryAfter = data?.parameters?.retry_after ?? data?.retry_after ?? response.headers.get('retry-after')
     let error
@@ -96,6 +98,9 @@ async function request(bot, path, body, fetchImpl, { timeout = 12_000, signal } 
       error = new BotError('Another service is receiving bot updates. Enter the chat ID manually or use a dedicated bot.')
     } else if (path === 'sendMessage' && body?.message_thread_id && (status === 400 || status === 404)) {
       error = new BotError('Telegram rejected this topic. Check the group, topic ID and posting permissions.')
+    } else if ((method === 'DELETE' || path === 'deleteMessage') && [400,403,404].includes(status)) {
+      error = new BotError(`${service} could not delete the message. Check that it still exists and the bot can delete it.` +
+        (discord ? '' : ' Telegram only allows deletion within 48 hours.'))
     } else error = providerError(service, status, retryAfter)
     // Only the numeric status is kept. Provider descriptions may echo request details.
     if (Number.isInteger(status)) error.providerStatus = status
@@ -105,10 +110,10 @@ async function request(bot, path, body, fetchImpl, { timeout = 12_000, signal } 
 }
 
 // For the private Telegram inbox: a validated token and an explicit method only.
-export function telegramCall(token, method, body, fetchImpl = fetch, options) {
+export function telegramCall(token, method, body, fetchImpl = fetch, {timeout,signal} = {}) {
   validateTelegramToken(token)
   if (!['getMe','getWebhookInfo','getUpdates','sendMessage'].includes(method)) throw new BotError('Unsupported Telegram request.')
-  return request({platform:'telegram', token}, method, body, fetchImpl, options)
+  return request({platform:'telegram', token}, method, body, fetchImpl, {timeout,signal})
 }
 
 const supportedChats = new Set(['group','supergroup','channel'])
@@ -277,4 +282,24 @@ export async function sendPost(bot, post, fetchImpl = fetch) {
   }, fetchImpl)
   if (!sent?.message_id) throw providerError('Telegram')
   return String(sent.message_id)
+}
+
+// Both IDs come from the original delivery. Telegram message IDs are unique
+// across topics within the same chat, and a public @username can change hands.
+export async function deleteMessage(bot, messageId, fetchImpl = fetch) {
+  validateBot(bot)
+  if (typeof messageId !== 'string' || !/^[1-9]\d{0,19}$/.test(messageId)) {
+    throw new BotError('Invalid saved message ID.')
+  }
+  if (bot.platform === 'discord') {
+    return request(bot, `channels/${bot.target}/messages/${messageId}`, undefined, fetchImpl, {method:'DELETE'})
+  }
+  if (!chatId(Number(bot.target)) || Number(messageId) > 2147483647) {
+    throw new BotError('Invalid saved Telegram chat or message ID.')
+  }
+  const deleted = await request(bot, 'deleteMessage', {
+    chat_id: bot.target, message_id: Number(messageId),
+  }, fetchImpl)
+  if (deleted !== true) throw providerError('Telegram')
+  return true
 }

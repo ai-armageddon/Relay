@@ -112,6 +112,10 @@ As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can 
 
 History opens with the 25 most recent delivered posts you can access. **Load more** fetches the next 25. Search by author, handle, text or any URL in a post, including supplemental links. When new results arrive while you’re searching or browsing older posts, choose **Refresh results** to return to the latest matches.
 
+The **owner** can open **History → Delete message**, select the original destination and confirm. Relay deletes one bot message at a time. The source post, any other copies and the History entry stay intact. A **Deleted** label appears after the provider confirms. If the outcome is uncertain, check the destination before trying again.
+
+Relay records the message ID, sending bot, original channel or chat, and time for each new delivery. Deletion from History needs a saved ID, a connected bot and delivery enabled on the server. [Discord](https://docs.discord.com/developers/resources/message#delete-message) lets a bot remove its own message. [Telegram](https://core.telegram.org/bots/api#deletemessage) allows deletion for less than 48 hours and requires the appropriate channel permissions.
+
 The first startup after upgrading indexes the archive, which can take extra time and disk space for large workspaces. Searches of at least three characters use the full-text index on standard Node builds. Shorter searches can scan the archive. The regular pipeline refresh excludes delivered posts. While History is open, Relay checks for access changes and new deliveries without downloading the active queue.
 
 ## Self-host

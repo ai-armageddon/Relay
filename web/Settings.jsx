@@ -139,6 +139,7 @@ const actionLabels = {
   'post.added':'Added a post','post.updated':'Updated a post','post.removed':'Removed a post','post.undone':'Undid a capture',
   'post.paired':'Paired two posts','post.unpaired':'Unpaired two posts',
   'post.sent':'Sent a post now','post.send-unconfirmed':'Requested immediate delivery (not fully confirmed)',
+  'message.deleted':'Deleted a bot message','message.delete-unconfirmed':'Message deletion was not confirmed',
   'member.added':'Added a login','member.access-updated':'Changed destination access','member.removed':'Removed a member',
   'account.password-changed':'Changed their password','account.password-reset':'Reset their password',
   'member.reset-created':'Created a password reset link','member.reset-revoked':'Revoked a password reset link',

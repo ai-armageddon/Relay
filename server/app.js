@@ -235,6 +235,21 @@ export async function createApp(db, options) {
       }
     } else {
       if (!user.admin) fail(403, 'Administrator access required.')
+      const delivery = path.match(/^\/api\/history\/([a-f0-9-]+)\/deliveries\/([a-f0-9-]+)$/)
+      if (method === 'DELETE' && delivery) {
+        if (body.confirm !== true || Object.keys(body).length !== 1) fail(400, 'Confirm one message to delete.')
+        const [,postId,botId] = delivery
+        const detail = postDetail(postId)
+        detail.destinations = detail.destinations.filter(d=>d.id===botId)
+        try {
+          const result = await queue.deleteDelivery(postId,botId,user.id)
+          record('message.deleted',detail)
+          return result
+        } catch (error) {
+          if (error.status === 502) record('message.delete-unconfirmed',detail)
+          throw error
+        }
+      }
       if (method === 'GET' && path === '/api/activity') {
         const before = new URLSearchParams(req.url.split('?')[1]).get('before')
         return accounts.activity(before === null ? null : Number(before))

@@ -17,12 +17,26 @@
 .history-image { width:76px; height:58px; margin-top:-36px; border-radius:8px }
 .sent:has(.history-image) .author { max-width:calc(100% - 92px) }
 .sent .card-footer { min-height:0; padding:0; border:none; gap:6px }
+.sent .badges { margin-left:auto; min-width:0 }
+.sent .badges span { min-width:0; overflow-wrap:anywhere }
+.sent .badges .removed { background:#f6f6f5; border-color:var(--line); color:#62656a; --logo:currentColor }
+.delete-copy { gap:5px; color:#65686a; font-size:12.5px; font-weight:520; padding:6px 7px; border-radius:7px; margin-right:-6px }
+.delete-copy:hover { color:#b63421; background:#fff3ef }
+.delete-copies { display:grid; gap:8px }
+.delete-copies label { display:flex; gap:9px; align-items:center; padding:11px 12px; border:1px solid var(--line); border-radius:10px; overflow-wrap:anywhere }
+.delete-copies label:has(input:enabled) { cursor:pointer }
+.delete-copies label:has(input:checked) { background:#fff6f2; border-color:#f7b49c }
+.delete-copies label:has(input:disabled) { color:var(--muted) }
+.delete-copies small { margin-top:2px }
+.delete-copies svg { color:var(--logo) }
 .history-error, .history-more { margin-top:20px; text-align:center }
 .history-more .button { min-width:148px }
 @media(max-width:560px) {
   .history-search { width:100% }
   .history-page .title-row { margin-bottom:10px }
   .history-page .sent { padding:13px }
+  .sent .badges { margin-left:0 }
+  .delete-copy { margin-left:auto }
   .history-status { font-size:12px; flex-wrap:wrap; gap:6px }
   .history-more .button { width:100% }
 }

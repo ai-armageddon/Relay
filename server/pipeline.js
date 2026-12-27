@@ -1,5 +1,5 @@
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
-import { checkBot, sendPost } from './bots.js'
+import { BotError, checkBot, deleteMessage, sendPost } from './bots.js'
 import { Accounts } from './accounts.js'
 import { dateStart, localDate, parseDaily, shiftDate, spreadTimes } from './daily.js'
 import { Destinations } from './destinations.js'
@@ -16,7 +16,7 @@ const digest = token => createHash('sha256').update(token).digest('hex')
 const roundUp = value => Math.ceil(value / minute) * minute
 
 export class Pipeline {
-  constructor(db, { key, accounts = new Accounts(db), demo = false, deliveryEnabled = true, manualOnly = false, now = Date.now, send = sendPost, check = checkBot, checkIdentity }) {
+  constructor(db, { key, accounts = new Accounts(db), demo = false, deliveryEnabled = true, manualOnly = false, now = Date.now, send = sendPost, check = checkBot, checkIdentity, botFetch }) {
     this.db = db
     this.pairOffers = new Map()
     this.accounts = accounts
@@ -26,6 +26,8 @@ export class Pipeline {
     this.manualOnly = manualOnly
     this.now = now
     this.send = send
+    this.botFetch = botFetch
+    this.deleting = new Set()
     this.check = check
     this.destinations = new Destinations(this,checkIdentity)
     db.exec(`
@@ -295,7 +297,8 @@ export class Pipeline {
     const post = this.db.prepare('SELECT url,state,scheduledAt FROM posts WHERE id=?').get(id)
     // A web link may carry a private sharing token in its path or query.
     if (post?.url && !xStatus(post.url)) post.url = new URL(post.url).origin
-    const destinations = this.db.prepare(`SELECT b.id,b.platform,b."group" FROM deliveries d JOIN bots b ON d.botId=b.id WHERE d.postId=?`).all(id)
+    const destinations = this.db.prepare(`SELECT b.id,b.platform,COALESCE(d.sentLabel,b."group") AS "group"
+      FROM deliveries d JOIN bots b ON d.botId=b.id WHERE d.postId=?`).all(id)
     return {postId:id,...post,destinations}
   }
 
@@ -715,6 +718,48 @@ export class Pipeline {
     return {state:'sent'}
   }
 
+  deletionBlock(receipt) {
+    if (receipt.deletedAt != null) return 'This message was already deleted.'
+    if (!receipt.sentMessageId || !receipt.sentTarget || receipt.sentAt == null) {
+      return 'Relay has no message ID for this delivery. Delete it in the original chat.'
+    }
+    if (!receipt.sentAccountId || receipt.sentAccountId !== receipt.accountId) return 'The original bot is disconnected.'
+    if (receipt.platform === 'telegram' && this.now() - receipt.sentAt >= 48 * 60 * minute) {
+      return 'Telegram’s 48-hour deletion window has closed.'
+    }
+    if (!this.deliveryEnabled) return 'Delivery is disabled on the server.'
+    return ''
+  }
+
+  // A delivery is immutable once in History. The browser identifies the copy
+  // by its Relay IDs and can never supply a provider message ID or destination.
+  async deleteDelivery(postId, botId, userId) {
+    if (!this.scope(userId).admin) fail(403, 'Only the owner can delete a bot message.')
+    const receipt = this.db.prepare(`SELECT d.*,b.platform,b.accountId FROM deliveries d
+      JOIN posts p ON p.id=d.postId JOIN bots b ON b.id=d.botId
+      WHERE d.postId=? AND d.botId=? AND p.state='sent' AND d.status='sent'`).get(postId,botId)
+    if (!receipt) fail(404, 'Sent message not found.')
+    const blocked = this.deletionBlock(receipt)
+    if (blocked) fail(409,blocked)
+    const key = postId+'/'+botId
+    if (this.deleting.has(key)) fail(409, 'Deletion is already in progress.')
+    this.deleting.add(key)
+    try {
+      if (!this.demo) {
+        const bot = {platform:receipt.platform,target:receipt.sentTarget,token:this.destinations.token(receipt.sentAccountId)}
+        await deleteMessage(bot,receipt.sentMessageId,this.botFetch)
+      }
+      // Keep the sent receipt, delivery count and retry protection intact.
+      const deletedAt = this.now()
+      this.db.prepare('UPDATE deliveries SET deletedAt=? WHERE postId=? AND botId=?').run(deletedAt,postId,botId)
+      return {deletedAt}
+    } catch (e) {
+      fail(502, e instanceof BotError ? e.message : 'Deletion was not confirmed. Check the original chat before retrying.')
+    } finally {
+      this.deleting.delete(key)
+    }
+  }
+
   async #deliver(post, requestedBy = null) {
     const now = this.now()
     this.busy = true
@@ -744,14 +789,16 @@ export class Pipeline {
         attempted.add(botId)
         if (!bot.byOwner) memberJob = true
         mark.run('sending', null, post.id, bot.id)
+        let messageId
         try {
-          if (!this.demo) await this.send({ ...bot, token: this.destinations.token(bot.accountId) }, post)
+          messageId = this.demo ? 'simulated' : await this.send({ ...bot, token: this.destinations.token(bot.accountId) }, post, this.botFetch)
         } catch (e) {
           mark.run('failed', e.message, post.id, bot.id)
           continue
         }
-        this.db.prepare("UPDATE deliveries SET status='sent',error=NULL,sentLabel=? WHERE postId=? AND botId=?")
-          .run(bot.group,post.id,bot.id)
+        this.db.prepare(`UPDATE deliveries SET status='sent',error=NULL,sentLabel=?,sentMessageId=?,
+          sentAccountId=?,sentTarget=?,sentAt=? WHERE postId=? AND botId=?`)
+          .run(bot.group,typeof messageId === 'string' ? messageId : null,bot.accountId,bot.target,this.now(),post.id,bot.id)
         confirmed++
       }
       const followUp = this.atomic(() => {

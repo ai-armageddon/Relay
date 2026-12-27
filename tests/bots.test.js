@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { checkBot, sendPost, validateBot } from '../server/bots.js'
+import { BotError, checkBot, deleteMessage, sendPost, validateBot } from '../server/bots.js'
 
 const discord = { platform: 'discord', token: 'demo.discord.token', target: '112233445566778899' }
 const telegram = { platform: 'telegram', token: '123456:fake_bot_token', target: '-1001234567890' }
@@ -158,4 +158,66 @@ test('rate-limit hints use seconds rounded up, including from non-JSON responses
   ]) {
     await assert.rejects(sendPost(bot, post, async () => response), { retryAfterSeconds: delay })
   }
+})
+
+test('Discord deletes one exact message without losing ID precision or sending a body', async () => {
+  const api = fakeApi(new Response(null, {status:204}))
+  const id = '1234567890123456789'
+  assert.equal(await deleteMessage(discord, id, api.fetch), true)
+  assert.equal(api.calls.length, 1)
+  const [call] = api.calls
+  assert.equal(call.url, `https://discord.com/api/v10/channels/${discord.target}/messages/${id}`)
+  assert.equal(call.method, 'DELETE')
+  assert.equal(call.headers.Authorization, `Bot ${discord.token}`)
+  assert.equal(call.body, undefined)
+  assert.equal(call.redirect, 'error')
+})
+
+test('Telegram deletes the message by its saved numeric chat and message IDs, including in topics', async () => {
+  const api = fakeApi(Response.json({ok:true, result:true}))
+  assert.equal(await deleteMessage({...telegram,threadId:42}, '456', api.fetch), true)
+  assert.equal(api.calls.length, 1)
+  const [call] = api.calls
+  assert.equal(call.url, `https://api.telegram.org/bot${telegram.token}/deleteMessage`)
+  assert.equal(call.method, 'POST')
+  assert.deepEqual(call.body, {chat_id:telegram.target, message_id:456})
+  assert.equal(call.redirect, 'error')
+})
+
+test('deletion requires unambiguous stored IDs before contacting the provider', async () => {
+  const api = fakeApi()
+  for (const bot of [discord, telegram]) {
+    for (const id of [null, 123, '0', '-2', '001', '2.5', '1/other', '1'.repeat(21)]) {
+      await assert.rejects(deleteMessage(bot, id, api.fetch), BotError)
+    }
+  }
+  await assert.rejects(deleteMessage(telegram, '2147483648', api.fetch), BotError)
+  await assert.rejects(deleteMessage({...telegram,target:'@reassigned'}, '12', api.fetch), BotError)
+  await assert.rejects(deleteMessage({...discord,target:'../123'}, '12', api.fetch), BotError)
+  assert.equal(api.calls.length, 0)
+})
+
+test('deletion fails closed on missing confirmations, masks secrets and does not retry', async () => {
+  for (const [bot, response, expected] of [
+    [discord, Response.json({id:'123'}), /did not confirm/],
+    [discord, Response.json({message:discord.token},{status:404}), /could not delete/],
+    [telegram, Response.json({ok:true,result:false}), /did not confirm/],
+    [telegram, Response.json({ok:true,result:1}), /did not confirm/],
+    [telegram, Response.json({ok:false,description:telegram.token,error_code:400}), /48 hours/],
+    [telegram, Response.json({description:telegram.token},{status:403}), /could not delete/],
+    [telegram, new Response(null,{status:204}), /did not confirm/],
+    [telegram, Response.json({parameters:{retry_after:9}},{status:429}), /rate limit/],
+  ]) {
+    const api = fakeApi(response)
+    await assert.rejects(deleteMessage(bot, '123', api.fetch), error => {
+      assert.ok(error instanceof BotError)
+      assert.match(error.message, expected)
+      assert.ok(!error.message.includes(bot.token))
+      if (response.status === 429) assert.equal(error.retryAfterSeconds, 9)
+      return true
+    })
+    assert.equal(api.calls.length, 1)
+  }
+  await assert.rejects(deleteMessage(telegram, '123', async url => { throw new Error(url) }), error =>
+    error instanceof BotError && !error.message.includes(telegram.token))
 })
