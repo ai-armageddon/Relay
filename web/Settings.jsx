@@ -8,6 +8,7 @@ import { PairPostsDialog } from './PairPosts'
 import { DiscoverDestinations } from './DiscoverDestinations'
 import { HighlightChoice, HighlightSettings, MainDestinationDialog } from './HighlightSettings'
 import { ChannelLimitsDialog, ChannelLimitsSetting, LimitUsage } from './ChannelLimits'
+import { ChannelReviewDialog } from './ChannelReview'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
 
@@ -46,7 +47,13 @@ function BotAccounts() {
       </div>
       <ul className="account-destinations">
         {destinations.map((bot,index) => <li className="row between" key={bot.id}>
-          <div className="destination-info"><b>{bot.group}</b><small>{bot.target}</small><LimitUsage bot={bot}/></div>
+          <div className="destination-info">
+            <button type="button" className="review-destination" aria-haspopup="dialog" aria-label={'Upcoming deliveries for '+bot.group}
+              onClick={()=>show('channelReview',{botId:bot.id})}>
+              <b>{bot.group}</b><ChevronRight size={14} aria-hidden="true"/>
+            </button>
+            <small>{bot.target}</small><LimitUsage bot={bot}/>
+          </div>
           {!data.demo && accountId && (platform === 'discord' || index === destinations.findIndex(d=>d.target===bot.target)) &&
             <button className="find-destinations" aria-haspopup="dialog" aria-label={find+' for '+bot.group}
               onClick={()=>show('discover',{id:bot.id})}><Search size={14}/>{find}</button>}
@@ -879,6 +886,7 @@ export function Modals() {
     case 'add': return <Add/>
     case 'mainDestination': return data.user.admin && <MainDestinationDialog/>
     case 'channelLimits': return data.user.admin && <ChannelLimitsDialog/>
+    case 'channelReview': return data.user.admin && <ChannelReviewDialog botId={modal.botId}/>
     case 'bot': return data.user.admin && <Bot accountId={modal.accountId} initialTarget={modal.initialTarget}/>
     case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>
     case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>

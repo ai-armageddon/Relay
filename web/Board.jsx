@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
 import { canPair } from './PairPosts'
+import { HighlightPlan, RolloverNotice } from './HighlightPlan'
 import { DailyTimeline, DayCounts, dayKey, useDayMove } from './Daily'
 import { Sun, Star, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, ChevronsLeft, ChevronsRight, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
@@ -169,7 +170,8 @@ function PostCard({ post, drag, setDrag }) {
         </Menu>}
       </div>
       <CardBody post={post} preview={preview}/>
-      {failed && <div className="error">{post.deliveries.map(d => d.error && <div key={d.botId}>{d.group} · {d.error}</div>)}</div>}
+      <RolloverNotice post={post}/>
+      {(failed || post.deliveries.some(d=>d.status==='failed')) && <div className="error">{post.deliveries.map(d => d.error && <div key={d.botId}>{d.group} · {d.error}</div>)}</div>}
       <div className="card-footer">
         {sending ? <span className="muted">Sending…</span>
           : !managed ? <small title="Only your destination choices can be changed on this post.">{held ? 'On hold' : failed ? 'Owner review' : when(post.scheduledAt)} · Shared</small>
@@ -247,7 +249,7 @@ export function Board() {
     }
   }
   return <MotionLayout className="pipeline" watch={data}
-    items=".card, .section-head, .issues h2, .stack > .button, .empty, .dropbox, .daily-timeline, .notice">
+    items=".card, .section-head, .issues h2, .stack > .button, .empty, .dropbox, .highlight-plan, .daily-timeline, .notice">
     <div className="title-row">
       <div className="row title"><h1>Pipeline</h1><span className={'status'+(blocked || data.manualOnly ? ' paused':'')}><i/>{status}</span></div>
       <div className="row actions">
@@ -260,6 +262,7 @@ export function Board() {
     {blocked ? <div className="notice" id="delivery-block"><CircleAlert size={17}/>{blocked} Scheduled delivery and Send now are unavailable.</div>
       : data.manualOnly && <div className="notice"><CircleAlert size={17}/>Automatic delivery is off. Only the owner can send a queued post now.</div>}
     {!data.bots.length && <div className="notice"><CircleAlert size={17}/>{data.user.admin ? 'No bots connected. New posts will be saved on hold.' : 'No destinations assigned. Your posts stay on hold until you can schedule them.'} <a href="#settings">Settings</a></div>}
+    <HighlightPlan/>
     {data.daily && <DailyTimeline scheduled={scheduled}/>}
     <div className="board">
       <section {...zone('schedule')}>

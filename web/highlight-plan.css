@@ -1,0 +1,50 @@
+.highlight-plan { margin:0 0 26px; padding:15px 23px; border:1px solid #efd291; border-radius:16px; background:linear-gradient(112deg,#fffbef 0%,white 48%); box-shadow:var(--shadow); font-variant-numeric:tabular-nums }
+.plan-strip { display:flex; align-items:center; flex-wrap:wrap; gap:12px 28px }
+.plan-name { display:flex; align-items:center; gap:11px; flex:1 1 220px; min-width:0 }
+.plan-name > div { min-width:0 }
+.plan-name > svg { color:#be7208 }
+.plan-name h2 { display:block; font-size:16px; line-height:1.35; overflow-wrap:anywhere }
+.plan-strip dl { display:flex; gap:26px; margin:0 }
+.plan-strip dt { font-size:12px; color:#676b71; white-space:nowrap }
+.plan-strip dd { margin:0; font-size:17px; font-weight:630; line-height:1.35; letter-spacing:-.3px }
+.plan-strip dd span { color:#676b71; font-size:14px; font-weight:500 }
+.plan-strip .full dd,.plan-strip .full dd span { color:#b13e19 }
+.plan-strip .button svg { transition:transform .15s }
+.plan-strip .button[aria-expanded=true] svg { transform:rotate(180deg) }
+.plan-note { margin-top:10px; color:#79542a; overflow-wrap:anywhere }
+.plan-posts { margin-top:14px; padding-top:13px; border-top:1px solid #f0e6cd }
+.plan-posts > p { font-size:13.5px }
+.plan-scroll { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; max-height:min(380px,50vh); overflow:auto; margin:0 -8px; padding:3px }
+.plan-group h3 { display:flex; align-items:center; gap:7px; margin:0 5px 4px; font-size:13.5px; letter-spacing:-.15px }
+.plan-group ol { margin:0; padding:0; list-style:none }
+.plan-post { width:100%; min-height:40px; padding:6px 5px; gap:12px; justify-content:flex-start; text-align:left; border-radius:8px; font-size:13px }
+.plan-post:hover { background:#fff6df }
+.plan-post > svg { color:#707478 }
+.plan-rank { flex:none; min-width:18px; text-align:right; color:#676b71; font-size:12px }
+.plan-day { flex:none; width:104px; color:#8f5206; font-weight:590 }
+.plan-day small { font-size:11.5px; font-weight:450; color:#854219 }
+.plan-text { flex:1; min-width:0; display:flex; gap:9px }
+.plan-text b,.plan-text span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.plan-text b { flex:0 0 auto; max-width:38% }
+.plan-text span { min-width:0; color:#676b71 }
+.plan-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 14px; margin-top:11px }
+.plan-foot small { min-width:0; overflow-wrap:anywhere }
+.plan-foot .small-link { font-size:13px }
+.plan-foot .small-link:disabled { opacity:.5 }
+.rollover-notice { display:grid; gap:5px; margin:0 0 11px; padding:0; list-style:none; font-size:12.5px; line-height:1.45; color:#854219 }
+.rollover-notice li { display:flex; align-items:flex-start; gap:6px; min-width:0 }
+.rollover-notice svg { margin-top:2px }
+.rollover-notice span { min-width:0; overflow-wrap:anywhere }
+@media(max-width:600px) {
+  .highlight-plan { padding:14px 16px }
+  .plan-name { flex-basis:100% }
+  .plan-strip dl { width:100%; justify-content:space-between; gap:12px }
+  .plan-strip .button { width:100% }
+  .plan-post { gap:9px }
+  .plan-day { width:86px }
+  .plan-text { flex-direction:column; gap:0 }
+  .plan-text b { max-width:100% }
+}
+@media(prefers-reduced-motion:reduce) {
+  .plan-strip .button svg { transition:none }
+}

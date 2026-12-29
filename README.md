@@ -105,7 +105,7 @@ See [routing and immediate delivery](docs/routing.md) for Telegram topic links, 
 
 ### Spread posts over the day
 
-For independent channel maximums, open **Settings → Destinations → Channel limits**. Set a smaller maximum for the main destination and use the star to choose its highlights. See [daily channel limits](docs/routing.md#daily-channel-limits) for rollover, time zones and how confirmed messages count.
+For independent channel maximums, open **Settings → Destinations → Channel limits**. Set a smaller maximum for the main destination and use the star to choose its highlights. Owners can [review upcoming highlights](docs/routing.md#review-upcoming-highlights) in Pipeline to see the estimated delivery days. See [daily channel limits](docs/routing.md#daily-channel-limits) for rollover, time zones and how confirmed messages count.
 
 As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can also open **Settings → Automatic schedule**. Pick a start and end time on the same day and confirm the time zone. **Save schedule** applies the window to automatic posts already in the queue and to future captures from the portal or Chrome.
 

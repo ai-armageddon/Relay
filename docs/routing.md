@@ -16,6 +16,12 @@ The owner can reserve one connected channel, chat or topic per workspace for hig
 
 **Changing the main destination** removes pending and failed deliveries there for ordinary posts. Undelivered posts left without a destination go on hold. Sent copies stay in place. Existing highlights keep their chosen destinations. Relay does not redirect ordinary posts to a fallback channel.
 
+### Review upcoming highlights
+
+Once a main destination is set, the owner can open **Pipeline → Review highlights**. The summary separates confirmed sends from posts planned for today and later. Select an entry to preview it. Only queued highlights with a pending main copy appear. Held posts and starred posts with the main destination deselected stay out of this list.
+
+If a post can go to one channel today but another channel is full, a note on the card shows the delayed destination and its estimated day. Resuming a post can also open up an earlier day for another channel. A day chosen with **Next day** remains the earliest possible date. Manual changes, workspace limits, pauses and failures can shift delivery. Reviewing the list never sends or reschedules anything.
+
 **To turn the rule off**, select **No main destination** and save. The former main destination becomes eligible by default for new posts. Re-select any removed destinations on existing posts and review held posts before scheduling. Editing a saved destination keeps its main designation at the new location. Disconnecting it clears the designation.
 
 ## Daily channel limits
@@ -25,10 +31,13 @@ As the owner, open **Settings → Destinations → Channel limits**. Give each d
 For example, choose **General** as the main destination and set its limit to **3**. Set a regular channel to **30**. Star the posts you want considered for General. Relay uses the scheduled order of those selections. It does not score posts or select them automatically. A highlight selected for both channels uses one allowance in each when delivered.
 
 - The counter shows confirmed messages today, including messages later deleted. Unsuccessful attempts do not count. A saved destination keeps its limit and count when edited. A newly connected destination starts with no limit.
-- At capacity, a pending copy waits for the next available day. Other selected destinations can receive the post on time. Confirmed copies are never sent again during rollover. A failed delivery still needs review. **Send now** refuses the whole request if any selected destination is full.
+- When you reconnect the same Discord channel, today’s confirmed copies still count against any limit you set. Relay uses the original recorded channel ID. It cannot match older deliveries that lack this ID. Reconnecting never restores a previous grant, custom default or main designation. After a destination moves, its own limit keeps counting its earlier sends, and the original channel also accounts for what it actually received. Each delivery still uses only one workspace receipt.
+- At capacity, a pending copy waits for the next available day. Earlier deferred copies keep their place ahead of later automatic posts. Other selected destinations can receive the post on time. Confirmed copies are never sent again during rollover. A failed delivery still needs review. **Send now** refuses the whole request if any selected destination is full.
 - Linked posts stay together and each copy counts. If a pair needs two messages to one destination, that destination must allow at least two per day. Unpair the posts or raise its limit first.
 - Days reset at local midnight. **Spread over day** supplies the time zone while enabled. In buffer mode you can set the zone in **Channel limits**. Changing the time zone recalculates today's usage.
 - **Posts per day** under **Automatic schedule** is a separate workspace allowance. A post that reaches several channels in one day uses one workspace slot that day. If a remaining copy sends on another day, that post uses a slot on that day too.
+
+The forecast accounts for available posting minutes, workspace slots, the buffer and custom reservations. A custom time reserves space on each channel where it can fit. An explicit **Send now** can use some of that space and shift later estimates. Changes made in another tab can invalidate a review. Refresh before confirming a different set of channels.
 
 ## Find more destinations
 
