@@ -11,6 +11,7 @@
 .limit-info { flex:1; min-width:0; overflow-wrap:anywhere }
 .limit-info small { margin:2px 0 0; font-size:12px; color:#60636b }
 .limit-info .limit-main { color:#8f5206 }
+.limit-info .limit-change { color:#954422; font-weight:560 }
 .limit-main svg { display:inline-block; vertical-align:-1px; margin-right:4px }
 .limit-info .limit-usage.full { color:#b13e19 }
 .limit-row input { flex:none; width:98px; min-height:40px }

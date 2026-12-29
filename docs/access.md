@@ -10,6 +10,8 @@ Each invitation expires after seven days and can be redeemed only once, includin
 
 For a Discord-only member, check the intended Discord channel and leave all other boxes unchecked. The owner retains every connected destination. A new bot or a reconnected channel needs a separate grant. The owner alone can manage logins, grant permissions, connect or check bots, discover Discord channels or Telegram chats and topics, and change the global pause, buffer or daily schedule. In daily mode, owner captures redistribute all automatic posts. A member capture can redistribute that member’s own fully accessible automatic posts. Other posts retain their reserved times.
 
+When a destination list has five or more choices, use search to narrow it. Filtering a member’s access keeps existing choices outside the search. New **Team activity** entries for main destination changes and daily limits show the previous and new settings, using the channel names at the time of the change. Relay saves these entries in the same transaction as the setting. Older entries can have less detail.
+
 | Action | Member behavior |
 | --- | --- |
 | Save from X or the portal | New posts start with your [default destinations](routing.md#choose-your-defaults). Each login starts with all its regular channels and can narrow this list. With no selected destination, the post stays on hold. A supplied selection may include only authorized IDs. A manual post can include multiple web links in one message. |

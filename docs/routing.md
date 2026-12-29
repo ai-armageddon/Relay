@@ -13,6 +13,8 @@ Under **Settings → Destinations → Default destinations**, choose how your ne
 - **All regular channels** selects every permitted destination except the main one, including channels you gain access to later. This is the initial behavior for both new and existing accounts.
 - **Only channels I choose** lets you keep several channels available and usually post to just one. Select the channel and choose **Save my defaults**. Clearing every checkbox and acknowledging the warning starts your ordinary captures on hold.
 
+To pick one channel from a long list, choose **Clear all**, then search and check that channel. During a search, **Select shown** and **Clear shown** affect only the matches. The count tells you how many other selected channels are outside the search. Expand the change summary to check longer lists.
+
 The portal lets you change these choices for one post. Saving your defaults leaves existing posts, everyone else’s preferences and team access unchanged. A disconnected channel, a revoked permission or a channel that becomes main drops out of a custom selection. It stays out until you choose it again.
 
 ## Highlights
@@ -43,6 +45,10 @@ If a post can go to one channel today but another channel is full, a note on the
 
 As the owner, open **Settings → Destinations → Channel limits**. Give each destination a whole number from 1 through 1,440 or leave it blank for unlimited delivery. Review the time zone and choose **Save limits**. No channel starts with a limit.
 
+Select any destination’s name in Settings to review its upcoming deliveries. **Set daily limit** or **Edit daily limit** opens the limit editor at that channel. Lists of five or more destinations have a search field. Owners can search by channel, bot or ID. Edited limits stay visible across searches. The remaining allowance uses confirmed deliveries and excludes unsent plans. A time zone change recalculates usage when you save.
+
+Use **Show in Pipeline** to see the channel’s active posts, or **View History** to check sent posts for that destination. The shortcut filters only that visit. Use **Clear filters** in Pipeline or **Clear all** in History to return to all your destinations.
+
 For example, choose **General** as the main destination and set its limit to **3**. Set a regular channel to **30**. Star the posts you want considered for General. Relay uses the scheduled order of those selections. It does not score posts or select them automatically. A highlight selected for both channels uses one allowance in each when delivered.
 
 - The counter shows confirmed messages today, including messages later deleted. Unsuccessful attempts do not count. A saved destination keeps its limit and count when edited. A newly connected destination starts with no limit.
@@ -67,6 +73,8 @@ Telegram does not provide a full topic directory to bots. If a topic is missing,
 Check the destinations you want, then choose **Add** with the selected count. A scan alone adds nothing. Relay uses the saved bot and keeps the results available for five minutes. It saves the selection together, so a conflict leaves all the selected destinations unchanged. A failed scan leaves your original connection intact.
 
 Each new destination has its own edit and disconnect buttons, post selection and **Team** permissions. Adding destinations leaves existing posts and member grants unchanged.
+
+If two destinations have the same name, look for the bot name or a short Relay ID beside it. An owner can compare the original Discord channel ID or Telegram chat and topic details under **Settings → Destinations**. Members can search the labels of their assigned destinations.
 
 ## Telegram forum topics
 

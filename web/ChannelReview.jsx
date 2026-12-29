@@ -120,6 +120,8 @@ function Review({botId}) {
         <b>{brand(bot.platform)} · {destinationLabel(bot,data.bots)}</b>
         {details && <small>{details}</small>}
         {main && <small className="review-main"><Star size={12} fill="currentColor" aria-hidden="true"/>Main destination · Highlights only</small>}
+        <button type="button" className="small-link" disabled={busy} aria-haspopup="dialog"
+          onClick={()=>show('channelLimits',{botId})}>{dailyLimit==null ? 'Set daily limit' : 'Edit daily limit'}</button>
       </div>
     </div>
     <dl>

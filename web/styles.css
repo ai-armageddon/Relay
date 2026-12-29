@@ -421,6 +421,11 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
 .reset-note svg { display:inline-block; vertical-align:-2px; margin-right:5px }
 .reset-note .small-link { display:inline-flex; font-size:12.5px; margin-left:6px }
 .access-options { display:grid; gap:7px; max-height:260px; overflow:auto; border-radius:10px }
+.destination-search > div { position:relative; display:flex; align-items:center }
+.destination-search svg { position:absolute; left:12px; color:var(--muted); pointer-events:none }
+.destination-search input { padding-left:36px; min-width:0; width:100% }
+.destination-search small:not(:empty) { margin:5px 0 0 }
+.settings section > .destination-search { margin:14px 0 6px }
 .access-option { display:flex; align-items:center; gap:10px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; overflow-wrap:anywhere }
 .access-option:has(:checked) { border-color:var(--edge); background:var(--bg) }
 .access-option input { flex-shrink:0 }

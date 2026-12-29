@@ -6,6 +6,7 @@ import { ScheduleSettings, windowLabel } from './Daily'
 import { SendNowDialog } from './Board'
 import { PairPostsDialog } from './PairPosts'
 import { DiscoverDestinations } from './DiscoverDestinations'
+import { DestinationSearch, useDestinationSearch } from './DestinationSearch'
 import { HighlightChoice, HighlightSettings, MainDestinationDialog } from './HighlightSettings'
 import { ChannelLimitsDialog, ChannelLimitsSetting, LimitUsage } from './ChannelLimits'
 import { ChannelReviewDialog } from './ChannelReview'
@@ -14,7 +15,7 @@ import { ConfirmLastHighlight } from './BulkHighlights'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
 
-function BotAccounts() {
+function BotAccounts({shown}) {
   const {data,show} = usePortal()
   const accounts = new Map()
   for (const bot of data.bots) {
@@ -24,6 +25,10 @@ function BotAccounts() {
     accounts.get(id).push(bot)
   }
   return Array.from(accounts, ([id,destinations]) => {
+    // Keep the full account when deciding whether Disconnect removes the
+    // last destination. Search only affects which rows are rendered.
+    const matches=destinations.filter(bot=>shown.has(bot.id))
+    if (!matches.length) return null
     const {accountId,platform,name} = destinations[0]
     const heading = brand(platform)+' · '+name
     const find = platform === 'discord' ? 'Find channels' : 'Find topics'
@@ -31,7 +36,7 @@ function BotAccounts() {
       const effect = destinations.length === 1
         ? 'This is the last destination for '+heading+'. Relay will also disconnect this bot account.'
         : 'This removes only this destination from '+heading+'. Other destinations will stay connected.'
-      show('confirm',{title:'Disconnect '+bot.group+'?',
+      show('confirm',{title:'Disconnect '+destinationLabel(bot,data.bots)+'?',
         message:effect+(bot.id===data.mainBotId ? ' This clears the main destination for highlights.' : '')+
           ' Pending deliveries here will be canceled. Posts with no remaining destinations move to On hold.',
         path:'/bots/'+bot.id,label:'Disconnect'})
@@ -48,22 +53,25 @@ function BotAccounts() {
         </div>}
       </div>
       <ul className="account-destinations">
-        {destinations.map((bot,index) => <li className="row between" key={bot.id}>
-          <div className="destination-info">
-            <button type="button" className="review-destination" aria-haspopup="dialog" aria-label={'Upcoming deliveries for '+bot.group}
-              onClick={()=>show('channelReview',{botId:bot.id})}>
-              <b>{bot.group}</b><ChevronRight size={14} aria-hidden="true"/>
-            </button>
-            <small>{bot.target}</small><LimitUsage bot={bot}/>
-          </div>
-          {!data.demo && accountId && (platform === 'discord' || index === destinations.findIndex(d=>d.target===bot.target)) &&
-            <button className="find-destinations" aria-haspopup="dialog" aria-label={find+' for '+bot.group}
-              onClick={()=>show('discover',{id:bot.id})}><Search size={14}/>{find}</button>}
-          <div className="row account-controls">
-            {accountId && <button className="icon" aria-label={'Edit destination '+bot.group} title="Edit destination" onClick={()=>show('editDestination',{destination:bot})}><Pencil size={16}/></button>}
-            <button className="icon" title={'Disconnect '+bot.group+' from '+name} onClick={()=>disconnect(bot)}><Trash2 size={17}/></button>
-          </div>
-        </li>)}
+        {matches.map((bot,index) => {
+          const label=destinationLabel(bot,data.bots)
+          return <li className="row between" key={bot.id}>
+            <div className="destination-info">
+              <button type="button" className="review-destination" aria-haspopup="dialog" aria-label={'Upcoming deliveries for '+label}
+                onClick={()=>show('channelReview',{botId:bot.id})}>
+                <b>{label}</b><ChevronRight size={14} aria-hidden="true"/>
+              </button>
+              <small>{bot.target}</small><LimitUsage bot={bot}/>
+            </div>
+            {!data.demo && accountId && (platform === 'discord' || index === matches.findIndex(d=>d.target===bot.target)) &&
+              <button className="find-destinations" aria-haspopup="dialog" aria-label={find+' for '+label}
+                onClick={()=>show('discover',{id:bot.id})}><Search size={14}/>{find}</button>}
+            <div className="row account-controls">
+              {accountId && <button className="icon" aria-label={'Edit destination '+label} title="Edit destination" onClick={()=>show('editDestination',{destination:bot})}><Pencil size={16}/></button>}
+              <button className="icon" title={'Disconnect '+label+' from '+name} onClick={()=>disconnect(bot)}><Trash2 size={17}/></button>
+            </div>
+          </li>
+        })}
       </ul>
     </div>
   })
@@ -72,6 +80,7 @@ function BotAccounts() {
 export function Settings() {
   const { data, show } = usePortal()
   const admin = data.user.admin
+  const search=useDestinationSearch(data.bots)
   return <MotionLayout className="narrow settings" watch={data} items="section">
     <div className="title-row"><h1>Settings</h1></div>
     {data.offline && <div className="notice" role="status">Sample channels and posts stay in memory until restart. No credentials are needed. Relay cannot contact providers or send messages.</div>}
@@ -97,9 +106,10 @@ export function Settings() {
       {admin && <HighlightSettings/>}
       <DefaultDestinationsSetting/>
       {admin && <ChannelLimitsSetting/>}
-      {admin ? <BotAccounts/> : data.bots.map(bot => <div className="setting-item" key={bot.id}>
+      <DestinationSearch search={search} label="Search saved destinations"/>
+      {admin ? <BotAccounts shown={search.ids}/> : search.matches.map(bot => <div className="setting-item" key={bot.id}>
         <div className={'logo '+bot.platform}><BrandIcon platform={bot.platform} size={21}/></div>
-        <div><b>{brand(bot.platform)} · {bot.group}</b>{bot.id===data.mainBotId && <small>Main destination · Highlights only</small>}</div>
+        <div><b>{brand(bot.platform)} · {destinationLabel(bot,data.bots)}</b>{bot.id===data.mainBotId && <small>Main destination · Highlights only</small>}</div>
       </div>)}
     </section>
     {!data.offline && admin && data.telegramInbox && <TelegramInbox inbox={data.telegramInbox}/>}
@@ -237,12 +247,14 @@ function Activity() {
 
 function MemberAccess({member,invite=false}) {
   const {data,submit,change,busy} = usePortal()
+  const search=useDestinationSearch(data.bots)
   const initialIds = member?.botIds ?? []
   const [selectedIds,setSelectedIds] = useState(initialIds)
   const [original] = useState(()=>destinationRevisions(data))
   const [created,setCreated] = useState(null)
   const botIds = data.bots.filter(bot => selectedIds.includes(bot.id)).map(bot => bot.id)
   const targetRevisions = destinationRevisions(data,botIds)
+  const outside = botIds.filter(id=>!search.ids.has(id)).length
   const revoking = initialIds.some(id => !botIds.includes(id))
   const current = member && data.users.find(user => user.id === member.id)
   const currentIds = current?.botIds ?? []
@@ -271,11 +283,14 @@ function MemberAccess({member,invite=false}) {
       {invite ? <p>The recipient chooses their own login. Select only destinations they should be able to see and manage.</p> : !member && <Credentials/>}
       <fieldset disabled={busy || stale}>
         <legend>Destination access</legend>
+        <DestinationSearch search={search} label="Search access destinations">
+          {outside>0 && outside+' selected outside this search.'}
+        </DestinationSearch>
         {data.bots.length ? <div className="access-options">
-          {data.bots.map(bot => <label key={bot.id} className={'access-option '+bot.platform}>
+          {search.matches.map(bot => <label key={bot.id} className={'access-option '+bot.platform}>
             <input type="checkbox" checked={selectedIds.includes(bot.id)} onChange={() => setSelectedIds(ids=>flip(ids,bot.id))}/>
             <BrandIcon platform={bot.platform} size={18}/>
-            <span>{brand(bot.platform)} · {bot.group}<small>{bot.name} · {bot.target}{bot.id===data.mainBotId && ' · Highlights only'}</small></span>
+            <span>{brand(bot.platform)} · {destinationLabel(bot,data.bots)}<small>{bot.name} · {bot.target}{bot.id===data.mainBotId && ' · Highlights only'}</small></span>
           </label>)}
         </div> : <small>Connect a bot under Destinations to grant access later.</small>}
         <small>{!botIds.length ? 'With no destinations, this member can only save posts on hold.'

@@ -1,6 +1,7 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Gauge, Star } from 'lucide-react'
-import { BrandIcon, Dialog, Footer, brand, usePortal } from './shared'
+import { BrandIcon, Dialog, Footer, brand, destinationLabel, usePortal } from './shared'
+import { DestinationSearch, useDestinationSearch } from './DestinationSearch'
 import './channel-limits.css'
 
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -42,20 +43,30 @@ const snapshot = data => ({
   bots:data.bots.map(({id,revision,dailyLimit})=>({id,revision,limit:dailyLimit ?? null})),
 })
 
-export function ChannelLimitsDialog() {
+export function ChannelLimitsDialog({botId}) {
   const {data,busy,submit,clearError} = usePortal()
   // The board refreshes while this is open. Edits apply to what was first shown.
   const [initial] = useState(()=>snapshot(data))
   const [values,setValues] = useState(()=>Object.fromEntries(initial.bots.map(({id,limit})=>[id,String(limit ?? '')])))
   const [chosenZone,setZone] = useState(initial.timeZone)
   const [choices] = useState(()=>[...new Set([localZone,initial.timeZone,'UTC',...zones])])
+  const search=useDestinationSearch(data.bots)
+  const fieldRef = useRef(null)
+  useEffect(()=>{
+    const field=fieldRef.current
+    if (!field) return
+    field.focus({preventScroll:true})
+    field.select()
+    field.closest('li')?.scrollIntoView({block:'nearest'})
+  },[botId])
   const latest = snapshot(data)
   const stale = latest.mainBotId !== initial.mainBotId || latest.timeZone !== initial.timeZone || latest.dailyZone !== initial.dailyZone ||
     latest.bots.length !== initial.bots.length || initial.bots.some(saved=>!latest.bots.some(bot=>
       bot.id === saved.id && bot.revision === saved.revision && bot.limit === saved.limit))
   const timeZone = initial.dailyZone ?? chosenZone
   const limits = initial.bots.map(({id,revision,limit})=>({id,revision,limit:parse(values[id]),previousLimit:limit}))
-  const changed = timeZone !== initial.timeZone || limits.some(({limit,previousLimit})=>limit !== previousLimit)
+  const edited = new Set(limits.filter(row=>row.limit!==row.previousLimit).map(row=>row.id))
+  const changed = timeZone !== initial.timeZone || edited.size>0
   function save(event) {
     event.preventDefault()
     if (busy || stale || !changed || !limits.every(({limit})=>valid(limit))) return
@@ -66,10 +77,16 @@ export function ChannelLimitsDialog() {
       <p id="limits-help">Set a daily maximum for each channel. Enter 1 to 1,440 or leave blank for no limit. The main channel gets only the posts you star.</p>
       <fieldset disabled={busy || stale}>
         <legend>Messages per day</legend>
+        <DestinationSearch search={search} label="Search connected destinations">
+          {edited.size>0 && 'Edited limits stay visible.'}
+        </DestinationSearch>
         <ul className="limit-list">
-          {data.bots.map(bot=>{
+          {data.bots.filter(bot=>search.ids.has(bot.id) || edited.has(bot.id)).map(bot=>{
             const field = 'limit-'+bot.id
-            const name = brand(bot.platform)+' · '+bot.group
+            const name = brand(bot.platform)+' · '+destinationLabel(bot,data.bots)
+            const limit=parse(values[bot.id] ?? '')
+            const remaining=limit!=null && valid(limit) && bot.sentToday!=null && timeZone===initial.timeZone
+              ? Math.max(0,limit-bot.sentToday) : null
             return <li key={bot.id} className={'limit-row '+bot.platform}>
               <BrandIcon platform={bot.platform} size={18}/>
               <div className="limit-info">
@@ -78,10 +95,17 @@ export function ChannelLimitsDialog() {
                 {bot.id === data.mainBotId && <small id={field+'-main'} className="limit-main">
                   <Star size={12} fill="currentColor" aria-hidden="true"/>Main destination · Highlights only
                 </small>}
-                <div id={field+'-usage'}><LimitUsage bot={bot} always/></div>
+                <div id={field+'-usage'}>
+                  <LimitUsage bot={bot} always/>
+                  {edited.has(bot.id) && <small className="limit-change">{!valid(limit) ? 'Enter a whole number from 1 to 1,440.'
+                    : limit===null ? 'Daily limit will be removed.'
+                    : remaining===null ? 'New limit of '+limit+' per day.'
+                    : remaining===0 ? 'No more sends today with this limit.'
+                    : remaining+' more today with this limit.'}</small>}
+                </div>
               </div>
               {/* Scrolling the list must never step a focused number. */}
-              <input id={field} type="number" min="1" max="1440" step="1" inputMode="numeric" autoComplete="off" placeholder="No limit"
+              <input id={field} ref={bot.id===botId ? fieldRef : null} type="number" min="1" max="1440" step="1" inputMode="numeric" autoComplete="off" placeholder="No limit"
                 aria-label={'Daily limit for '+name+(bot.name ? ' · '+bot.name : '')}
                 aria-describedby={[field+'-details',bot.id === data.mainBotId && field+'-main',field+'-usage','limits-help'].filter(Boolean).join(' ')}
                 value={values[bot.id] ?? ''} onWheel={e=>e.currentTarget.blur()}
@@ -96,7 +120,8 @@ export function ChannelLimitsDialog() {
           <select value={chosenZone} disabled={busy || stale} onChange={e=>setZone(e.target.value)}>
             {choices.map(name=><option key={name} value={name}>{zoneLabel(name)}{name === localZone ? ' (local)' : ''}</option>)}
           </select>
-          <small>Sets when each day starts and ends for these limits.</small>
+          <small>{timeZone===initial.timeZone ? 'Sets when each day starts and ends for these limits.'
+            : 'Today’s counts still use '+zoneLabel(initial.timeZone)+'. They will update when you save.'}</small>
         </label>}
       {stale && !busy && <p className="error" role="alert">The limits, time zone or a connection changed. Reopen this window to review the latest settings.</p>}
       <Footer label="Save limits" disabled={stale || !changed}/>

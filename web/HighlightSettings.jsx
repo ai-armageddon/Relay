@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { ChevronRight, Star } from 'lucide-react'
 import { BrandIcon, Dialog, Footer, brand, destinationLabel, usePortal } from './shared'
+import { DestinationSearch, useDestinationSearch } from './DestinationSearch'
 import './highlight-settings.css'
 
 const describe = (bot,bots) => brand(bot.platform)+' · '+destinationLabel(bot,bots)
@@ -47,6 +48,7 @@ function AffectedPosts({posts,botId}) {
 export function MainDestinationDialog() {
   const {data,busy,submit,clearError} = usePortal()
   const {bots,mainBotId=null} = data
+  const search=useDestinationSearch(bots)
   const [initial] = useState(()=>bots.find(bot=>bot.id===mainBotId) ?? null)
   const [choice,setChoice] = useState(initial)
   const selectedId = choice?.id ?? null
@@ -73,15 +75,18 @@ export function MainDestinationDialog() {
       <p>Only highlighted posts can go to the main destination. Marking a post as a highlight selects it automatically. Other destinations stay as selected.</p>
       <fieldset disabled={busy || stale}>
         <legend>Choose a destination</legend>
+        <DestinationSearch search={search} label="Search main destinations">
+          {selectedId && !search.ids.has(selectedId) && 'The selected channel stays visible.'}
+        </DestinationSearch>
         <div className="access-options">
           <label className="access-option main-none">
             <input type="radio" name="main" checked={!choice} onChange={()=>setChoice(null)}/>
             No main destination
           </label>
-          {bots.map(bot=><label className={'access-option '+bot.platform} key={bot.id}>
+          {bots.filter(bot=>search.ids.has(bot.id) || bot.id===selectedId).map(bot=><label className={'access-option '+bot.platform} key={bot.id}>
             <input type="radio" name="main" checked={selectedId===bot.id} onChange={()=>choose(bot)}/>
             <BrandIcon platform={bot.platform} size={18}/>
-            <span>{brand(bot.platform)} · {bot.group}<small>{bot.name} · {bot.target}</small></span>
+            <span>{describe(bot,bots)}<small>{bot.name} · {bot.target}</small></span>
           </label>)}
         </div>
       </fieldset>

@@ -42,7 +42,13 @@ export function destinationLabel(bot, bots) {
   const duplicates = bots.filter(b => b.platform === bot.platform && b.group === bot.group)
   if (duplicates.length < 2) return bot.group
   if (bot.name && duplicates.filter(b => b.name === bot.name).length === 1) return bot.name+' · '+bot.group
-  return bot.group+' · '+bot.id.slice(0,6)
+  // Use only the visible Relay ID. Two same-name channels can also share a
+  // short prefix, so fall back to a unique suffix or the full identifier.
+  const other=duplicates.filter(b=>b.id!==bot.id)
+  const prefix=bot.id.slice(0,6), suffix=bot.id.slice(-6)
+  const label=!other.some(b=>b.id.startsWith(prefix)) ? prefix
+    : !other.some(b=>b.id.endsWith(suffix)) ? '…'+suffix : bot.id
+  return bot.group+' · '+label
 }
 
 // The server keeps visible pairs together in send order on the full board.

@@ -5,13 +5,18 @@
 .defaults-modes { display:grid; gap:7px }
 .defaults-modes .access-option { --edge:#d4d5d8; --bg:#f7f7f6 }
 .defaults-form .access-option > span { min-width:0 }
-.defaults-form .access-option:focus-within { outline:2px solid #fca489; outline-offset:-2px }
+.defaults-form .access-option:focus-within { outline:2px solid #bd481d; outline-offset:-2px }
+.default-actions { gap:20px; font-size:13px }
+.default-actions button { min-height:32px }
+.default-actions button:disabled { color:var(--muted); text-decoration:none }
 .defaults-form .defaults-scope { font-size:13px; background:#f8f8f7; padding:11px 13px; border-radius:10px }
 .defaults-form .defaults-empty { align-items:flex-start; line-height:1.5 }
 .defaults-empty input { flex:none; margin-top:2px }
 .defaults-impact { display:grid; gap:7px }
 .defaults-impact:empty { margin-top:-19px }
-.defaults-impact p { font-size:13px }
+.defaults-impact p,.defaults-impact details { font-size:13px; overflow-wrap:anywhere; min-width:0 }
+.defaults-impact summary { cursor:pointer; font-weight:580 }
+.defaults-impact ul { margin:5px 0 0; padding-left:20px; max-height:150px; overflow:auto }
 .defaults-form .form-footer { flex-wrap:wrap }
 @media(max-width:560px) {
   .settings .defaults-setting > div { flex-basis:calc(100% - 30px); max-width:calc(100% - 30px) }
