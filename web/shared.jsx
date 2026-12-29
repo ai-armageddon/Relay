@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, X, ChevronDown, ArrowUpRight, Eye, Link2, Star } from 'lucide-react'
 
 export const Portal = createContext(null)
@@ -43,6 +43,15 @@ export function destinationLabel(bot, bots) {
   if (duplicates.length < 2) return bot.group
   if (bot.name && duplicates.filter(b => b.name === bot.name).length === 1) return bot.name+' · '+bot.group
   return bot.group+' · '+bot.id.slice(0,6)
+}
+
+// The server keeps visible pairs together in send order on the full board.
+export function partnerOf(post,posts) {
+  if (!post.pairPosition) return null
+  const i = posts.findIndex(p=>p.id===post.id)
+  if (i<0) return null
+  const other=posts[i+(post.pairPosition===1 ? 1 : -1)]
+  return other?.pairPosition===3-post.pairPosition ? other : null
 }
 
 export function Targets({ active, onToggle, deliveries=[], compact=false, highlighted=false }) {
@@ -112,10 +121,16 @@ export function CardBody({post,preview,imageClass='thumbnail'}) {
 export function Menu({ label, trigger, children, className='' }) {
   const [open, setOpen] = useState(false)
   const node = useRef()
+  const toggle = useRef()
+  function dismiss() {
+    toggle.current?.focus({preventScroll:true})
+    setOpen(false)
+  }
   useEffect(() => {
     if (!open) return
     function close(e) {
-      if (e.key === 'Escape' || (e.type === 'pointerdown' && !node.current.contains(e.target))) setOpen(false)
+      if (e.key === 'Escape') dismiss()
+      else if (e.type === 'pointerdown' && !node.current.contains(e.target)) setOpen(false)
     }
     window.addEventListener('pointerdown', close)
     window.addEventListener('keydown', close)
@@ -125,15 +140,15 @@ export function Menu({ label, trigger, children, className='' }) {
     }
   }, [open])
   return <div ref={node} className={'menu '+className}>
-    <button className="trigger" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}>{trigger}</button>
-    {open && <div className="menu-list" onClick={() => setOpen(false)}>{children}</div>}
+    <button ref={toggle} className="trigger" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}>{trigger}</button>
+    {open && <div className="menu-list" onClick={dismiss}>{children}</div>}
   </div>
 }
 
 export function Dialog({ title, children }) {
   const ref = useRef()
   const { close, dialogError } = usePortal()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current
     element.showModal()
     return () => element.close()

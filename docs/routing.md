@@ -14,6 +14,12 @@ The owner can reserve one connected channel, chat or topic per workspace for hig
 - Clear the star to remove the main destination from that post. Removing the last destination puts the post on hold. Marking a held post keeps it on hold until you schedule it.
 - X and Telegram inbox captures start without a highlight. If the main destination is your only destination, the capture stays on hold. Mark it in the portal and schedule it when ready.
 
+### Choose several highlights
+
+In **Pipeline**, filter by channel, highlight status, author, text or link. **Pending for main destination** narrows the list to posts that still have a pending main copy. A paired card may appear for context even when only its partner matches.
+
+Choose **Select posts** and pick up to 50 unstarred posts to highlight or up to 50 starred posts to clear. The selection survives changes to your search. **Review selection** includes posts outside the current filters and shows which posts will stay on hold, lose their last channel or become unpaired. Confirm once or cancel. Relay checks the whole selection before saving. If a post or destination changed, refresh the selection and review again. A lost connection can leave a save unconfirmed, so check the refreshed stars before trying again.
+
 **Changing the main destination** removes pending and failed deliveries there for ordinary posts. Undelivered posts left without a destination go on hold. Sent copies stay in place. Existing highlights keep their chosen destinations. Relay does not redirect ordinary posts to a fallback channel.
 
 ### Review upcoming highlights

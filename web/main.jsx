@@ -248,6 +248,11 @@ function App() {
       if (message) notify(message)
       return response
     } catch (e) {
+      if (!e.status && path==='/posts/highlights') {
+        setError('The update wasn’t confirmed. Check the current highlights before trying again.')
+        await refresh()
+        return
+      }
       const msg = !e.status && method === 'DELETE' && path.startsWith('/history/')
         ? 'Deletion was not confirmed. Check the original chat before retrying.'
         : e.message === 'Failed to fetch' ? 'Cannot reach the server. Try again.' : e.message

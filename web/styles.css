@@ -25,7 +25,7 @@ button, a { cursor: pointer; transition: color .15s, background-color .15s, bord
 button,fieldset { border: 0; padding: 0; background: none }
 a { text-decoration: none }
 button:disabled { cursor: default }
-:focus-visible { outline: 3px solid #fca489; outline-offset: 2px }
+:focus-visible { outline: 3px solid #bd481d; outline-offset: 2px }
 button, .row, .wordmark, .bar, nav, nav a, .account, .trigger, .title-row, .section-head, h2, .card-head, .author, .card-footer, .targets, .status, .notice, .setting-item { display: flex; align-items:center }
 button, .button { justify-content: center; gap: 7px }
 svg { flex-shrink: 0; stroke-width: 1.85 }
@@ -232,6 +232,7 @@ textarea { resize:vertical; display:block; min-height:80px }
 input::placeholder,textarea::placeholder { color:#909398 }
 input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--accent) }
 input[type=radio] { width:16px; height:16px; margin:0; padding:0; flex:none; box-shadow:none; accent-color:var(--accent) }
+input:is([type=radio],[type=checkbox]):focus-visible { outline:3px solid #ca3d17; outline-offset:2px }
 label, legend { display:block; font-weight:560; font-size:13.5px; padding:0 }
 label input:not([type=checkbox]):not([type=radio]),label textarea,#post-links { margin-top:7px }
 label small,fieldset small,#link-help { margin-top:7px; font-weight:430 }

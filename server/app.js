@@ -220,6 +220,9 @@ export async function createApp(db, options) {
       attempts.delete(ip)
       return {}
     }
+    if (method === 'POST' && path === '/api/posts/highlights') {
+      return queue.changeHighlights(body,user.id,record)
+    }
     if (method === 'POST' && path === '/api/posts/pair') {
       queue.pairExisting(body,user.id)
       record('post.paired',{...postDetail(body.second.id),firstId:body.first.id})

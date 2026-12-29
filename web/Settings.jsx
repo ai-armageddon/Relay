@@ -8,6 +8,7 @@ import { PairPostsDialog } from './PairPosts'
 import { DiscoverDestinations } from './DiscoverDestinations'
 import { HighlightChoice, HighlightSettings, MainDestinationDialog } from './HighlightSettings'
 import { ChannelLimitsDialog, ChannelLimitsSetting, LimitUsage } from './ChannelLimits'
+import { ConfirmLastHighlight } from './BulkHighlights'
 import { ChannelReviewDialog } from './ChannelReview'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
@@ -886,6 +887,7 @@ export function Modals() {
     case 'add': return <Add/>
     case 'mainDestination': return data.user.admin && <MainDestinationDialog/>
     case 'channelLimits': return data.user.admin && <ChannelLimitsDialog/>
+    case 'confirmLastHighlight': return <ConfirmLastHighlight post={modal.post} payload={modal.payload}/>
     case 'channelReview': return data.user.admin && <ChannelReviewDialog botId={modal.botId}/>
     case 'bot': return data.user.admin && <Bot accountId={modal.accountId} initialTarget={modal.initialTarget}/>
     case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>

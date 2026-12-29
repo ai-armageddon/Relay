@@ -31,7 +31,7 @@ export function localActor(req,path,body,origin) {
   }
   const allowed =
     (method==='GET' && ['/api/state','/api/history','/api/activity'].includes(path)) ||
-    (method==='POST' && ['/api/posts','/api/posts/pair'].includes(path)) ||
+    (method==='POST' && ['/api/posts','/api/posts/pair','/api/posts/highlights'].includes(path)) ||
     (method==='POST' && /^\/api\/bots\/[a-f0-9-]+\/(discover|add)$/.test(path)) ||
     (method==='POST' && ['/api/bots','/api/bots/check'].includes(path) && body.accountId && body.platform==='discord') ||
     (method==='PATCH' && ['/api/settings/highlights','/api/settings/channel-limits','/api/settings'].includes(path)) ||

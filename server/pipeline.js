@@ -229,7 +229,7 @@ export class Pipeline {
 
   // Never resume canceled work automatically on a future regrant. An already
   // dispatched provider request may finish, but each later send is checked again.
-  cancelRevoked(postId = null, member = null) {
+  cancelRevoked(postId = null, member = null, reflow = true) {
     const removed = this.db.prepare(`DELETE FROM deliveries
       WHERE ${postId === null ? '' : 'postId=? AND '}status IN ('pending','failed') AND NOT EXISTS (
         SELECT 1 FROM permitted_deliveries p WHERE p.postId=deliveries.postId AND p.botId=deliveries.botId
@@ -243,7 +243,8 @@ export class Pipeline {
         changed = true
       }
     }
-    if (changed && (this.config().daily || this.channels.active())) this.reschedule({member})
+    if (changed && reflow && (this.config().daily || this.channels.active())) this.reschedule({member})
+    return changed
   }
 
   settleIfEmpty(id) {
@@ -693,7 +694,54 @@ export class Pipeline {
     })
   }
 
-  setHighlight(id,body,scope) {
+  // Check the entire selection before the first edit, so that unpairing or
+  // reflowing one selected post cannot invalidate another post in the batch.
+  changeHighlights({posts,...change},userId,record) {
+    if (!Array.isArray(posts) || !posts.length || posts.length>50 ||
+        new Set(posts.map(p=>p?.id)).size!==posts.length || typeof change.highlighted!=='boolean') {
+      fail(400,'Select between 1 and 50 different posts.')
+    }
+    return this.atomic(()=>{
+      const scope=this.scope(userId)
+      const main=this.checkHighlightRoute(scope,change)
+      const day=this.db.prepare('SELECT notBefore FROM post_days WHERE postId=?')
+      const route=this.db.prepare(`SELECT b.revision FROM permitted_deliveries d
+        JOIN bots b ON b.id=d.botId WHERE d.postId=? AND d.botId=?`)
+      for (const snapshot of posts) {
+        if (typeof snapshot?.id!=='string' || !/^[a-f0-9-]{36}$/.test(snapshot.id) ||
+            !snapshot.revisions || typeof snapshot.revisions!=='object' || Array.isArray(snapshot.revisions)) {
+          fail(400,'Review the selected posts again.')
+        }
+        const {id,revisions}=snapshot
+        const {post,visible,canManage}=this.requireAccess(id,scope)
+        if (!canManage) fail(403,'Access to every selected post and its destinations is required.')
+        const pair=this.visiblePair(id,scope)
+        const partnerId=pair ? (pair.position===1 ? pair.secondId : pair.firstId) : null
+        if (!['queued','held'].includes(post.state) || post.highlighted===change.highlighted ||
+            post.highlighted!==snapshot.highlighted || post.state!==snapshot.state ||
+            !!post.manual!==snapshot.manual || post.scheduledAt!==snapshot.scheduledAt ||
+            (post.state==='queued' ? day.get(id)?.notBefore ?? null : null)!==snapshot.dayChoice ||
+            (pair?.position ?? null)!==snapshot.pairPosition || partnerId!==(snapshot.partnerId ?? null) ||
+            visible.length!==Object.keys(revisions).length || visible.some(d=>d.status!=='pending' ||
+              !Object.hasOwn(revisions,d.botId) || revisions[d.botId]!==route.get(id,d.botId)?.revision)) {
+          fail(409,'The selection changed. Review the posts again. No highlights were changed.')
+        }
+      }
+      let held=0
+      const clearUndo=this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?')
+      for (const {id} of posts) {
+        if (this.setHighlight(id,change,scope,false)) held++
+        clearUndo.run(id)
+      }
+      if (main && (this.channels.active() || (held && this.config().daily))) {
+        this.reschedule({member:scope.admin ? null : scope})
+      }
+      for (const {id} of posts) record(change.highlighted?'post.highlighted':'post.unhighlighted',this.postDetail(id))
+      return {updated:posts.length,held}
+    })
+  }
+
+  setHighlight(id,body,scope,reflow=true) {
     if (typeof body.highlighted !== 'boolean' ||
         Object.keys(body).some(key=>!['highlighted','mainBotId','mainRevision'].includes(key))) {
       fail(400,'Change the highlight separately from scheduling and destination edits.')
@@ -706,15 +754,17 @@ export class Pipeline {
     const main = this.checkHighlightRoute(scope,body)
     if (post.highlighted === body.highlighted) fail(409,'The highlight changed. Review the post again.')
     this.db.prepare('UPDATE posts SET highlighted=? WHERE id=?').run(+body.highlighted,id)
-    if (!main) return
+    if (!main) return false
+    let held=false
     if (body.highlighted) {
       this.checkPairAddition(id,[main.id],scope,canManage)
       this.checkAssignments(post,[main.id],scope)
       this.db.prepare("INSERT INTO deliveries(postId,botId,status,authorizedBy) VALUES(?,?,'pending',?)")
         .run(id,main.id,scope.id)
       this.channels.checkPair(id)
-    } else this.cancelRevoked(id,scope.admin ? null : scope)
-    if (this.channels.active()) this.reschedule({member:scope.admin ? null : scope})
+    } else held=this.cancelRevoked(id,null,false)
+    if (reflow && (this.channels.active() || (held && this.config().daily))) this.reschedule({member:scope.admin ? null : scope})
+    return held
   }
 
   // A capped destination can delay both halves of a linked pair. A member
