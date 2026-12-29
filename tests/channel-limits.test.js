@@ -255,6 +255,35 @@ test('only confirmed copies count, per destination, and deletion does not restor
   assert.deepEqual(f.attempts(general),[id])
 })
 
+test('reconnecting a Discord channel keeps confirmed usage but never restores old grants, defaults or limits',async t=>{
+  const f=await fixture(t)
+  const {general}=f
+  f.grant([general])
+  const prior=await f.state()
+  await f.request('PATCH','settings/default-destinations',{targets:[general],previous:null,revisions:prior.defaultRevisions})
+  await f.save({[general]:1},'UTC')
+  assert.equal((await f.sendNow(await f.add({targets:[general]}))).status,200)
+  assert.equal((await f.sentToday())[general],1)
+  await f.request('DELETE','bots/'+general)
+  const {botId}=await f.request('POST','bots',{platform:'discord',target:'101',token:'fixture'})
+  assert.notEqual(botId,general)
+  assert.equal((await f.limits())[botId],null)
+  assert.deepEqual((await f.state()).captureDefaults,[])
+  assert.deepEqual((await f.state('member')).bots,[])
+  assert.equal((await f.sentToday())[botId],1)
+  await f.save({[botId]:1})
+  await f.reopen()
+  const id=await f.add({targets:[botId]})
+  assert.equal((await f.sendNow(id)).status,409)
+  assert.deepEqual(f.attempts(botId),[])
+  assert.equal((await f.sentToday())[botId],1)
+  assert.ok(f.post(id).scheduledAt>=Date.UTC(2026,0,2))
+  f.at(f.post(id).scheduledAt-minute)
+  await f.work(1)
+  assert.deepEqual(f.attempts(botId),[id])
+  assert.equal((await f.sentToday())[botId],1)
+})
+
 test('a confirmed Discord copy follows its original channel across an edit without counting it twice',async t=>{
   const f=await fixture(t)
   const {general}=f

@@ -4,6 +4,7 @@ import { Accounts } from './accounts.js'
 import { localDate, parseDaily, scheduleEnd, shiftDate, spreadTimes } from './daily.js'
 import { Destinations } from './destinations.js'
 import { ChannelLimits } from './channels.js'
+import { CaptureDefaults } from './defaults.js'
 import { PostReader } from './history.js'
 import { preview, xStatus, parseLinks } from './links.js'
 
@@ -84,6 +85,7 @@ export class Pipeline {
       this.destinations.migrate()
       this.reader = new PostReader(this)
       this.channels = new ChannelLimits(this)
+      this.defaults = new CaptureDefaults(this)
       // Legacy rows only identify the original submitter. No implicit grants.
       if (!db.prepare("PRAGMA table_info(deliveries)").all().some(column => column.name === 'authorizedBy')) {
         db.exec(`ALTER TABLE deliveries ADD COLUMN authorizedBy TEXT;
@@ -187,6 +189,7 @@ export class Pipeline {
     } else if (revision !== null) fail(400,'Choose a destination or turn off highlights-only delivery.')
     this.atomic(()=>{
       this.db.prepare('UPDATE settings SET mainBotId=? WHERE id=1').run(mainBotId)
+      if (mainBotId) this.defaults.forget(mainBotId)
       // No retroactive additions. Remove only ineligible unsent copies using
       // the same hold and pair handling as a revoked destination grant.
       this.cancelRevoked()
@@ -216,6 +219,7 @@ export class Pipeline {
   changeAccess(userId, botIds) {
     this.atomic(() => {
       this.accounts.replaceDestinations(userId, botIds)
+      this.defaults.prune(userId)
       this.cancelRevoked()
     })
   }
@@ -267,6 +271,7 @@ export class Pipeline {
   disconnect(id) {
     this.atomic(() => {
       this.destinations.disconnect(id)
+      this.defaults.forget(id)
       this.db.prepare('UPDATE settings SET mainBotId=NULL WHERE mainBotId=?').run(id)
       this.cancelRevoked()
     })
@@ -599,7 +604,7 @@ export class Pipeline {
     const id = randomUUID()
     const token = randomBytes(24).toString('base64url')
     const now = this.now()
-    const targets = input.targets === undefined ? [...scope.ids].filter(id=>input.highlighted || id!==main?.id) : input.targets
+    const targets = input.targets === undefined ? this.defaults.forCapture(scope,main,input.highlighted) : input.targets
     this.validateTargets(targets,scope)
     this.atomic(() => {
       for (const other of this.matchingPosts(post.url)) {

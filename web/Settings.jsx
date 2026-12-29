@@ -8,8 +8,9 @@ import { PairPostsDialog } from './PairPosts'
 import { DiscoverDestinations } from './DiscoverDestinations'
 import { HighlightChoice, HighlightSettings, MainDestinationDialog } from './HighlightSettings'
 import { ChannelLimitsDialog, ChannelLimitsSetting, LimitUsage } from './ChannelLimits'
-import { ConfirmLastHighlight } from './BulkHighlights'
 import { ChannelReviewDialog } from './ChannelReview'
+import { DefaultDestinationsSetting, DefaultDestinationsDialog, defaultIds } from './DefaultDestinations'
+import { ConfirmLastHighlight } from './BulkHighlights'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
 
@@ -88,9 +89,10 @@ export function Settings() {
       {data.demo && <p>Delivery is simulated in this demo.</p>}
       <p>{data.offline && admin ? 'Choose Find channels to add sample Discord channels. Use Main destination to reserve one for highlights.'
         : admin ? 'Connect a bot or add channels, chats and forum topics to a saved bot. Assign member access under Team.'
-        : data.bots.length ? 'New posts use your eligible destinations by default. You can change your choices on each post.'
+        : data.bots.length ? 'You can use the destinations below. Adjust your defaults or choose channels on each post.'
         : 'No destinations assigned. You can save posts on hold and ask the administrator for access.'}</p>
       {admin && <HighlightSettings/>}
+      <DefaultDestinationsSetting/>
       {admin && <ChannelLimitsSetting/>}
       {admin ? <BotAccounts/> : data.bots.map(bot => <div className="setting-item" key={bot.id}>
         <div className={'logo '+bot.platform}><BrandIcon platform={bot.platform} size={21}/></div>
@@ -163,6 +165,7 @@ const actionLabels = {
   'post.added':'Added a post','post.updated':'Updated a post','post.removed':'Removed a post','post.undone':'Undid a capture',
   'post.paired':'Paired two posts','post.unpaired':'Unpaired two posts',
   'highlights.updated':'Changed the main destination','post.highlighted':'Marked a post as a highlight','post.unhighlighted':'Removed a highlight',
+  'capture.defaults-updated':'Changed personal posting defaults',
   'post.sent':'Sent a post now','post.send-unconfirmed':'Requested immediate delivery (not fully confirmed)',
   'message.deleted':'Deleted a bot message','message.delete-unconfirmed':'Message deletion was not confirmed',
   'member.added':'Added a login','member.access-updated':'Changed destination access','member.removed':'Removed a member',
@@ -254,7 +257,7 @@ function MemberAccess({member,invite=false}) {
         </div> : <small>Connect a bot under Destinations to grant access later.</small>}
         <small>{!botIds.length ? 'With no destinations, this member can only save posts on hold.'
           : botIds.includes(data.mainBotId) ? 'Chrome captures skip the main destination. Members can mark eligible posts as highlights in Relay.'
-          : 'This member can see and use the selected destinations. Chrome captures use them by default.'}</small>
+          : 'This member can see and use the selected destinations and set personal posting defaults.'}</small>
       </fieldset>
       {stale ? <p role="alert" className="error">This login or its access changed. Close this dialog and review the current settings.</p>
         : revoking && <p role="status" className="access-warning">Removing access cancels this member’s pending deliveries to the unchecked destinations. Messages already sent or in progress cannot be recalled.</p>}
@@ -371,7 +374,7 @@ function Add() {
   const { data, submit, clearError } = usePortal()
   const main = data.bots.find(b=>b.id===data.mainBotId)
   const [highlight,setHighlight] = useState(null)
-  const [ids,setIds] = useState(() => data.bots.filter(b=>b.id!==data.mainBotId).map(b=>b.id))
+  const [ids,setIds] = useState(() => defaultIds(data))
   const active = ids.filter(id => data.bots.some(bot => bot.id === id) && (id!==data.mainBotId || highlight))
   const stale = highlight && (data.canHighlight===false || highlight.mainBotId !== (data.mainBotId ?? null) ||
     highlight.mainRevision !== (main?.revision ?? null))
@@ -705,7 +708,8 @@ function BotForm({platform,account,editing,initialTarget=''}) {
           <small>{checked.target}{!discord && !checked.threadId && ' · Main chat'}</small>
           {!data.offline && !data.demo && checked.threadId != null && <small>Check the topic ID carefully. Relay verified the forum, but Telegram confirms the topic only during delivery.</small>}
           {editing ? <p className="access-warning">Saving redirects pending posts to this destination. Existing member permissions will apply here too. {editing.id===data.mainBotId && 'The new location will be the main destination and receive highlights only. '}Review the new location before saving.</p> :
-            <small>Your new posts will include this destination by default. Existing posts stay unchanged. Members need access from Team.</small>}
+            <small>{data.captureDefaults == null ? 'Your new posts will include this destination by default.' :
+              'Use Default destinations to include this channel in new captures.'} Existing posts stay unchanged. Members need access from Team.</small>}
         </> : data.demo || data.offline ? <small>Check the sample destination. No provider will be contacted.</small> :
           <small>Relay checks access with {brand(platform)} without sending a message. {account ? 'Relay will use this bot’s saved connection.' : 'Your token is saved only after you confirm.'}</small>}
       </div>}
@@ -864,7 +868,7 @@ function KeyDialog() {
       <input readOnly value={key} aria-label="Extension key" onFocus={e=>e.target.select()}/>
       <div className="row between"><button className="button" onClick={copy}>{status === 'Copied' ? <Check size={16}/> : <Copy size={16}/>}{status || 'Copy key'}</button><button className="button primary" onClick={close}>Done</button></div>
     </> : <>
-      <p>{data.hasKey ? 'Your current key will stop working as soon as the new one is created. ' : ''}This key lets Chrome add posts, pair recent captures, check which of your posts are in the pipeline and remove your pending posts. New posts use your current destinations or stay on hold if you have none.</p>
+      <p>{data.hasKey ? 'Your current key will stop working as soon as the new one is created. ' : ''}This key lets Chrome add posts, pair recent captures, check which of your posts are in the pipeline and remove your pending posts. New captures use your personal default destinations. Without a selection they stay on hold.</p>
       <button className="button primary" disabled={busy} onClick={create}>{data.hasKey ? 'Replace key' : 'Generate key'}</button>
     </>}
   </Dialog>
@@ -887,8 +891,9 @@ export function Modals() {
     case 'add': return <Add/>
     case 'mainDestination': return data.user.admin && <MainDestinationDialog/>
     case 'channelLimits': return data.user.admin && <ChannelLimitsDialog/>
-    case 'confirmLastHighlight': return <ConfirmLastHighlight post={modal.post} payload={modal.payload}/>
     case 'channelReview': return data.user.admin && <ChannelReviewDialog botId={modal.botId}/>
+    case 'defaults': return <DefaultDestinationsDialog/>
+    case 'confirmLastHighlight': return <ConfirmLastHighlight post={modal.post} payload={modal.payload}/>
     case 'bot': return data.user.admin && <Bot accountId={modal.accountId} initialTarget={modal.initialTarget}/>
     case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>
     case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>

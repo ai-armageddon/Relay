@@ -4,7 +4,16 @@
 
 Open **Settings → Destinations** as the owner. **Connect bot** adds a Discord or Telegram bot with its first destination. Repeat for a different bot account. Within an existing account, use **Add channel** for another Discord channel or **Add chat** for another Telegram chat or forum topic. Relay uses the saved connection without showing the token. Each channel, chat and topic gets a separate destination ID and independent [member permissions](access.md).
 
-Each queued post has its own destination buttons. Selected buttons are colored. Choose only the destinations that should receive this post. A new capture starts with the submitting account’s permitted destinations except the main destination. Adding a connection later leaves existing posts untouched. If both a forum's parent and its topic are selected, that requests two deliveries. Deselect the parent for topic-only posting.
+Each queued post has its own destination buttons. Selected buttons are colored. Choose only the destinations that should receive this post. Adding a connection later leaves existing posts untouched. If both a forum's parent and its topic are selected, that requests two deliveries. Deselect the parent for topic-only posting.
+
+### Choose your defaults
+
+Under **Settings → Destinations → Default destinations**, choose how your new posts start. Your selection applies to captures from X, the portal and your connected Telegram inbox. The inbox’s own hold setting still applies.
+
+- **All regular channels** selects every permitted destination except the main one, including channels you gain access to later. This is the initial behavior for both new and existing accounts.
+- **Only channels I choose** lets you keep several channels available and usually post to just one. Select the channel and choose **Save my defaults**. Clearing every checkbox and acknowledging the warning starts your ordinary captures on hold.
+
+The portal lets you change these choices for one post. Saving your defaults leaves existing posts, everyone else’s preferences and team access unchanged. A disconnected channel, a revoked permission or a channel that becomes main drops out of a custom selection. It stays out until you choose it again.
 
 ## Highlights
 
@@ -28,7 +37,7 @@ Once a main destination is set, the owner can open **Pipeline → Review highlig
 
 If a post can go to one channel today but another channel is full, a note on the card shows the delayed destination and its estimated day. Resuming a post can also open up an earlier day for another channel. A day chosen with **Next day** remains the earliest possible date. Manual changes, workspace limits, pauses and failures can shift delivery. Reviewing the list never sends or reschedules anything.
 
-**To turn the rule off**, select **No main destination** and save. The former main destination becomes eligible by default for new posts. Re-select any removed destinations on existing posts and review held posts before scheduling. Editing a saved destination keeps its main designation at the new location. Disconnecting it clears the designation.
+**To turn the rule off**, select **No main destination** and save. Accounts using **All regular channels** will select the former main destination on new posts. Custom lists stay unchanged. Re-select any removed destinations on existing posts and review held posts before scheduling. Editing a saved destination keeps its main designation at the new location. Disconnecting it clears the designation.
 
 ## Daily channel limits
 

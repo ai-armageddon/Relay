@@ -50,7 +50,7 @@ On first start, normal local mode automatically creates a database, an encryptio
 
 1. Use the one-time code in the private `data/setup-code` file to complete the first-run screen. The terminal reports the file's location. Relay removes the file after administrator setup. Keep the code private.
 2. In **Settings → Team → Invite member**, select the destinations the recipient may manage and create a single-use link (expires in seven days). Share it privately; they choose their username and password. Usernames use 3–32 letters, digits, underscores, hyphens or dots; passwords must be 10–256 characters. The owner controls bots, memberships, pause and scheduling, can revoke unused invitations, and can change grants with **Edit access**. Members see only their permitted routes. **Team activity** shows the owner the actions performed by each account.
-3. In **Settings → Destinations**, choose **Connect bot**. Connect additional accounts or add channels, chats and topics under a saved account. New posts start with your permitted destinations except the optional [main destination](docs/routing.md#highlights). A post without destinations starts on hold.
+3. In **Settings → Destinations**, choose **Connect bot**. Connect additional accounts or add channels, chats and topics under a saved account. By default, new posts select every permitted destination except the optional [main destination](docs/routing.md#highlights). Each person can [choose their own defaults](docs/routing.md#choose-your-defaults). A post without destinations starts on hold.
 4. Each person pairs their own extension using the steps below. Removing a member invalidates their sessions and key. Their saved posts remain in the workspace.
 5. Anyone signed in can use **Change password**, which signs out their other sessions. Relay sends no email. For a member who forgot theirs, the owner creates a single-use **Reset password** link under Team (expires in 24 hours) and shares it privately. Their grants, queued posts and extension key are kept. See [password recovery](docs/access.md#passwords-and-recovery).
 
@@ -95,9 +95,16 @@ After connecting a Discord channel or a Telegram forum, you can [find more desti
 
 The portal checks bot identity and destination visibility before saving. It sends no test message. Actual delivery requires posting permissions. Use the pencil beside an account or destination to edit it. Review pending routing changes before saving. Bot credentials belong in the portal only.
 
-### Highlight a post
+### Route ordinary posts to one channel and highlights to General
 
-To reserve a channel such as **General** for highlights, the owner chooses **Settings → Destinations → Main destination**, selects the channel and saves. This setting starts off. Use the star on a Pipeline card or check **Highlight** in **Add post** to include the main destination. Review the other selected destinations before scheduling. [See how highlights affect queued posts](docs/routing.md#highlights).
+For example, to allow 20 posts a day in a regular channel and up to 3 selected posts in General, open **Settings → Destinations**.
+
+1. As owner, set **Main destination** to **General**. Review the impact on ordinary posts already in the queue and save. This rule starts off.
+2. In **Default destinations**, choose **Only channels I choose** and select your regular channel. This preference belongs to your login. Each teammate sets their own defaults.
+3. As owner, open **Channel limits**. Enter **20** for the regular channel and **3** for General. Check the time zone and save.
+4. In **Pipeline**, use the star on a card, **Select posts → Review selection**, or **Highlight** in **Add post**. You choose the best posts. The daily maximum limits deliveries and lets extra copies wait for a later day.
+
+Choose **Review highlights** to see which main copies are scheduled for today and which will wait. You can also select a destination’s name in Settings to inspect its schedule. [See how highlights affect queued posts](docs/routing.md#highlights).
 
 ## Schedule and delivery
 

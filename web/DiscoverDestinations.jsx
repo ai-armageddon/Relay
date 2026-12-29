@@ -105,7 +105,8 @@ export function DiscoverDestinations({id,added}) {
         {!options.length && discord && <small>No text or announcement channels found. Check the bot’s channel access or enter a channel or thread link manually.</small>}
         {unavailable && <p className="error" role="alert">A selected destination is already connected. Scan again to refresh the list.</p>}
         {!!count && <div className="discovery-summary">
-          <small>New posts include these {kind}s by default. Queued posts and team access stay unchanged.</small>
+          <small>{data.captureDefaults == null ? 'New posts include these '+kind+'s by default.' :
+            'These '+kind+'s will stay off until you select them in Default destinations or on a post.'} Queued posts and team access stay unchanged.</small>
           {parent && <small>{parent.id===data.mainBotId ? 'The main chat is reserved for highlights. Check its selection on highlighted posts.' :
             'The main chat is also connected. Select just the topics on a post to avoid sending an extra copy.'}</small>}
         </div>}

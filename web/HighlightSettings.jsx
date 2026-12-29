@@ -62,7 +62,7 @@ export function MainDestinationDialog() {
             {affected ? <b>{affected} {affected===1 ? 'post is' : 'posts are'} affected. </b> : null}
             Relay removes pending and failed deliveries here for posts without a highlight. Posts left without any destinations go on hold. Sent messages stay in place.
           </p>}
-          {initial && <p><b>{describe(initial,bots)}</b> will accept ordinary posts again and be selected by default on new posts.</p>}
+          {initial && <p><b>{describe(initial,bots)}</b> will accept ordinary posts again. It will be selected for accounts using all regular channels.</p>}
           <small>Relay won’t add destinations to existing posts.</small>
         </div>}
       <Footer label="Save main destination" disabled={stale || !changed}/>

@@ -161,6 +161,7 @@ export async function createApp(db, options) {
       const {buffer,paused,daily,deliveryEnabled,manualOnly} = queue.config()
       const board = queue.reader.board(scope)
       return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, mainBotId, canHighlight, hasKey: accounts.hasKey(user.id),
+        ...queue.defaults.view(scope,bots,mainBotId),
         // Workspace-wide, like the daily limit it is measured against.
         ...(user.admin && daily && {sentToday:queue.sentToday()}),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
@@ -250,6 +251,8 @@ export async function createApp(db, options) {
     } else if (path === '/api/key' && method === 'DELETE') {
       accounts.revokeKey(user.id)
       record('key.revoked')
+    } else if (path === '/api/settings/default-destinations' && method === 'PATCH') {
+      queue.defaults.save(body,user.id,record)
     } else if (path === '/api/settings/channel-limits' && method === 'PATCH') {
       queue.channels.configure(body,user.id,record)
     } else if (path === '/api/settings/highlights' && method === 'PATCH') {
