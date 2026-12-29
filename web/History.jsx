@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
 import { Check, ChevronDown, History, Info, RotateCw, Search, Star, Trash2, X } from 'lucide-react'
-import { Author, BrandIcon, CardBody, Dialog, PostLinks, brand, isSample, usePortal, when } from './shared'
+import { Author, BrandIcon, CardBody, Dialog, PostLinks, brand, destinationLabel, isSample, usePortal, when } from './shared'
 
 function DeleteMessage({post,onDeleted}) {
   const {data,busy,close,change,clearError} = usePortal()
@@ -63,7 +63,8 @@ const HistoryItem = memo(function HistoryItem({post,show}) {
         {post.highlighted && <span className="post-highlight marked"><Star size={14} fill="currentColor"/>Highlighted</span>}
         <div className="row badges">{post.deliveries.map(d =>
           <span className={d.platform+(d.deletedAt != null ? ' removed' : '')}
-            title={brand(d.platform)+' · '+d.group+(d.deletedAt != null ? ' · Deleted '+when(d.deletedAt) : '')} key={d.botId}>
+            title={brand(d.platform)+' · '+d.group+(d.sentAt != null ? ' · Sent '+when(d.sentAt) : '')+
+              (d.deletedAt != null ? ' · Deleted '+when(d.deletedAt) : '')} key={d.botId}>
             <BrandIcon platform={d.platform}/>{d.group}{d.deletedAt != null && ' · Deleted'}
           </span>
         )}</div>
@@ -76,13 +77,14 @@ const HistoryItem = memo(function HistoryItem({post,show}) {
   </article>
 })
 
-function HistoryResults({query,clear}) {
+function HistoryResults({query,botId,highlightedOnly,clear}) {
   const {data,show,request,modal} = usePortal()
   const version = data.historyVersion
   const [page,setPage] = useState(null)
   const [load,setLoad] = useState({version,debounce:!!query})
   const [error,setError] = useState(null)
   const changed = page && page.version !== version
+  const filtered = !!(query || botId || highlightedOnly)
 
   // The parent remounts this list when the search or the account's access changes.
   useEffect(() => {
@@ -92,6 +94,8 @@ function HistoryResults({query,clear}) {
     async function read() {
       const params = new URLSearchParams()
       if (query) params.set('q',query)
+      if (botId) params.set('botId',botId)
+      if (highlightedOnly) params.set('highlightedOnly','1')
       if (load.before) params.set('before',load.before)
       try {
         const {posts,next} = await request('/history'+(params.size ? '?'+params : ''),'GET',undefined,signal)
@@ -111,14 +115,14 @@ function HistoryResults({query,clear}) {
     }
     const timer = setTimeout(read,load.debounce ? 300 : 0)
     return () => { clearTimeout(timer); controller.abort() }
-  },[load,query,request])
+  },[load,query,botId,highlightedOnly,request])
 
   // Polling can update the first page, but should never displace a reader browsing older posts.
   useEffect(() => {
-    if (changed && !load && !error && !query && !page.expanded && !modal && window.scrollY < 20) {
+    if (changed && !load && !error && !filtered && !page.expanded && !modal && window.scrollY < 20) {
       setLoad({version})
     }
-  },[changed,load,error,query,page,modal,version])
+  },[changed,load,error,filtered,page,modal,version])
 
   const count = page?.posts.length || 0
   const review = modal?.type==='deleteMessage' && data.user.admin && page?.posts.find(p=>p.id===modal.postId)
@@ -139,9 +143,9 @@ function HistoryResults({query,clear}) {
     <MotionLayout className="stack" items=".card" watch={page?.expanded ? null : page} aria-busy={!!load}>
       {page?.posts.map(post => <HistoryItem key={post.id} post={post} show={show}/>)}
       {page && !count && <div className="empty"><History/>
-        <h3>{query ? 'No matching posts' : 'No posts sent yet'}</h3>
-        <p>{query ? 'Try a different author, phrase or link.' : 'Delivered posts will appear here.'}</p>
-        {query && <button className="button" onClick={clear}>Show all posts</button>}
+        <h3>{filtered ? 'No matching posts' : 'No posts sent yet'}</h3>
+        <p>{filtered ? 'Try another destination or clear your filters.' : 'Delivered posts will appear here.'}</p>
+        {filtered && <button className="button" onClick={clear}>Show all posts</button>}
       </div>}
     </MotionLayout>
     {error ? <div className="row between error history-error">
@@ -156,9 +160,14 @@ function HistoryResults({query,clear}) {
 }
 
 export function HistoryPage() {
+  const {data,initialDestination} = usePortal()
   const [query,setQuery] = useState('')
+  const [botId,setBotId] = useState(initialDestination ?? '')
+  const [highlights,setHighlights] = useState(false)
   const input = useRef(null)
-  function clear() { setQuery(''); input.current.focus() }
+  const bots = data.bots.filter(b=>b.platform && b.group)
+  function clearSearch() { setQuery(''); input.current.focus() }
+  function clear() { setBotId(''); setHighlights(false); clearSearch() }
   return <div className="narrow history-page">
     <div className="title-row">
       <h1>History</h1>
@@ -166,9 +175,19 @@ export function HistoryPage() {
         <Search size={17} aria-hidden="true"/>
         <input type="search" ref={input} aria-label="Search sent posts" placeholder="Search by author, text or link"
           maxLength={200} value={query} onChange={e=>setQuery(e.target.value)}/>
-        {query && <button className="icon" aria-label="Clear search" onClick={clear}><X size={16}/></button>}
+        {query && <button className="icon" aria-label="Clear search" onClick={clearSearch}><X size={16}/></button>}
       </div>
     </div>
-    <HistoryResults key={query.trim()} query={query.trim()} clear={clear}/>
+    <div className="history-filters row" role="group" aria-label="History filters">
+      {bots.length>0 && <select aria-label="History destination" value={botId} onChange={e=>setBotId(e.target.value)}>
+        <option value="">All destinations</option>
+        {bots.map(b=><option key={b.id} value={b.id}>{brand(b.platform)} · {destinationLabel(b,bots)}</option>)}
+      </select>}
+      <button className="button" aria-pressed={highlights} onClick={()=>setHighlights(!highlights)}>
+        <Star size={15} fill={highlights ? 'currentColor' : 'none'}/>Highlights only
+      </button>
+      {(botId || highlights) && <button className="small-link" onClick={clear}>Clear all</button>}
+    </div>
+    <HistoryResults key={JSON.stringify([query.trim(),botId,highlights])} query={query.trim()} botId={botId} highlightedOnly={highlights} clear={clear}/>
   </div>
 }

@@ -127,7 +127,7 @@ As the owner, choose **Pipeline → Spread over day** beside Scheduled. You can 
 
 ### History
 
-History opens with the 25 most recent delivered posts you can access. **Load more** fetches the next 25. Search by author, handle, text or any URL in a post, including supplemental links. When new results arrive while you’re searching or browsing older posts, choose **Refresh results** to return to the latest matches.
+History opens with the 25 most recent delivered posts you can access. **Load more** fetches the next 25. Search by author, handle, text or any URL in a post, including supplemental links. Combine a destination with **Highlights only** to check the posts that reached that channel. When new results arrive while you’re searching or browsing older posts, choose **Refresh results** to return to the latest matches.
 
 The **owner** can open **History → Delete message**, select the original destination and confirm. Relay deletes one bot message at a time. The source post, any other copies and the History entry stay intact. A **Deleted** label appears after the provider confirms. If the outcome is uncertain, check the destination before trying again.
 

@@ -148,10 +148,13 @@ export async function createApp(db, options) {
       const info = { user, demo, ...(offline && {offline:true}), setup: !accounts.count(), needsCode: !accounts.count() && !!setupCode }
       if (!user) return info
       const scope = queue.scope(user.id)
-      if (new URLSearchParams(req.url.split('?')[1]).get('view') === 'history') {
-        return {...info,historyOnly:true,bots:[...scope.ids].map(id=>({id})),...queue.reader.board(scope,true)}
-      }
       const bots = queue.bots().filter(bot => scope.ids.has(bot.id))
+      if (new URLSearchParams(req.url.split('?')[1]).get('view') === 'history') {
+        // Provide just the labels for the history picker. Never include the
+        // owner-only configuration or a destination outside the current scope.
+        const labels = bots.map(({id,platform,group})=>({id,platform,group}))
+        return {...info,historyOnly:true,bots:labels,...queue.reader.board(scope,true)}
+      }
       const main = queue.mainDestination()
       const canHighlight = !main || scope.ids.has(main.id)
       const mainBotId = canHighlight ? main?.id ?? null : null
@@ -201,7 +204,14 @@ export async function createApp(db, options) {
     if (!user) fail(401, 'Sign in to continue.')
     if (method === 'GET' && path === '/api/history') {
       const query = new URLSearchParams(req.url.split('?')[1])
-      return queue.reader.history(queue.scope(user.id),{q:query.get('q') ?? '', before:query.get('before')})
+      if (query.getAll('botId').length>1 || query.getAll('highlightedOnly').length>1 ||
+          (query.has('highlightedOnly') && !['0','1'].includes(query.get('highlightedOnly')))) {
+        fail(400,'Choose one destination and a valid highlight filter.')
+      }
+      return queue.reader.history(queue.scope(user.id),{
+        q:query.get('q') ?? '', before:query.get('before'),
+        botId:query.get('botId'),highlightedOnly:query.get('highlightedOnly')==='1',
+      })
     }
     if (method === 'POST' && path === '/api/password') {
       if (demo) fail(403, 'The demo account password can’t be changed.')

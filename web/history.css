@@ -4,6 +4,11 @@
 .history-search input { padding:9px 38px 9px 37px }
 .history-search input::-webkit-search-cancel-button { display:none }
 .history-search .icon { position:absolute; right:5px }
+.history-filters { flex-wrap:wrap; gap:8px; margin:0 0 13px; min-width:0 }
+.history-filters select { flex:1 1 190px; min-width:0; max-width:350px; padding:7px 28px 7px 10px; background-color:white; border:1px solid var(--line); border-radius:9px; color:#37393e; text-overflow:ellipsis }
+.history-filters select,.history-filters .button { min-height:36px; font:inherit; font-size:13px; font-weight:520 }
+.history-filters .button[aria-pressed=true] { color:#854219; background:#fff6e4; border-color:#efd291 }
+.history-filters .small-link { padding:6px; font-size:13px }
 .history-status { min-height:26px; font-size:13px; color:var(--muted); margin-bottom:10px }
 .history-status button { flex-shrink:0 }
 .history-page .stack { gap:10px }
@@ -32,6 +37,7 @@
 .history-error, .history-more { margin-top:20px; text-align:center }
 .history-more .button { min-width:148px }
 @media(max-width:560px) {
+  .history-filters select { flex-basis:100%; max-width:100%; font-size:16px }
   .history-search { width:100% }
   .history-page .title-row { margin-bottom:10px }
   .history-page .sent { padding:13px }

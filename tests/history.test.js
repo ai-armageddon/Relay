@@ -189,3 +189,108 @@ test('upgrading the pre-links index retains History, queue times and full-text s
   assert.deepEqual(upgraded.reader.history(scope,{q:'older post'}).posts.map(p=>p.id),[oldId])
   assert.deepEqual(upgraded.reader.history(scope,{q:'extra-link'}).posts.map(p=>p.id),[post.id])
 })
+
+test('a member sees the time of their sent copy, never the hidden rollover day',async t=>{
+  const {get,queue,discord,telegram,advance}=await fixture(t)
+  queue.channels.configure({previousTimeZone:queue.channels.zone(),timeZone:'UTC',
+    limits:queue.bots().map(b=>({id:b.id,revision:b.revision,previousLimit:null,limit:b.id===telegram?1:null}))},'owner')
+  const add=(n,targets)=>queue.add({url:'https://x.com/example/status/'+n,targets},'owner').post.id
+  const first=add(901,[telegram]), mixed=add(902,[discord,telegram])
+  await advance(queue.post(first).scheduledAt)
+  const sentAt=queue.post(mixed).scheduledAt
+  await advance(sentAt)
+  assert.equal(queue.post(mixed).state,'queued')
+  const sentTime=async()=> (await get('history','editor')).posts.find(p=>p.id===mixed).completedAt
+  const version=async()=> (await get('state?view=history','editor')).historyVersion
+  const old=await version()
+  assert.equal(await sentTime(),sentAt)
+  queue.db.prepare('UPDATE posts SET scheduledAt=scheduledAt+3600000 WHERE id=?').run(mixed)
+  assert.equal(await version(),old)
+  const late=queue.post(mixed).scheduledAt
+  await advance(late)
+  assert.equal(queue.post(mixed).state,'sent')
+  assert.equal(await sentTime(),sentAt)
+  assert.equal(await version(),old)
+  assert.equal((await get('history?botId='+discord)).posts[0].completedAt,sentAt)
+  assert.equal((await get('history?botId='+telegram)).posts[0].completedAt,late)
+})
+
+test('History refreshes when cancellation closes a split post without a new receipt',async t=>{
+  const {get,queue,discord,telegram,advance}=await fixture(t)
+  queue.changeAccess('editor',[discord,telegram])
+  queue.channels.configure({previousTimeZone:queue.channels.zone(),timeZone:'UTC',
+    limits:queue.bots().map(b=>({id:b.id,revision:b.revision,previousLimit:null,limit:b.id===telegram?1:null}))},'owner')
+  const add=(n,targets)=>queue.add({url:'https://x.com/example/status/'+n,targets},'owner').post.id
+  const first=add(951,[telegram]), split=add(952,[discord,telegram])
+  await advance(queue.post(first).scheduledAt)
+  const at=queue.post(split).scheduledAt
+  await advance(at)
+  assert.equal(queue.post(split).state,'queued')
+  const page=async()=> (await get('history?botId='+discord,'editor')).posts
+  const version=async()=> (await get('state?view=history','editor')).historyVersion
+  assert.equal((await page()).length,0)
+  const before=await version()
+  queue.edit(split,{targets:[]},'owner')
+  assert.equal(queue.post(split).state,'sent')
+  assert.deepEqual((await page()).map(p=>[p.id,p.completedAt]),[[split,at]])
+  assert.notEqual(await version(),before,'an open history page needs to fetch the newly visible receipt')
+  assert.equal(await version(),(await get('state','editor')).historyVersion)
+})
+
+test('removing an older split post refreshes only members who could see the removed receipt',async t=>{
+  const {get,queue,discord,telegram,sent,advance}=await fixture(t)
+  queue.channels.configure({previousTimeZone:queue.channels.zone(),timeZone:'UTC',
+    limits:queue.bots().map(b=>({id:b.id,revision:b.revision,previousLimit:null,limit:b.id===telegram ? 1 : null}))},'owner')
+  const first=queue.add({url:'https://x.com/example/status/961',targets:[telegram]},'owner').post.id
+  const split=queue.add({url:'https://x.com/example/status/962',targets:[discord,telegram]},'owner').post.id
+  await advance(queue.post(first).scheduledAt)
+  const at=queue.post(split).scheduledAt
+  await advance(at)
+  const newer=sent(at+1000,[discord])
+  const listing=async()=> (await get('history','editor')).posts.map(p=>p.id)
+  const version=async()=> (await get('state?view=history','editor')).historyVersion
+  assert.deepEqual(await listing(),[newer,split])
+  const seen=await version()
+  const hidden=queue.add({url:'https://x.com/example/status/963',targets:[telegram]},'owner').post.id
+  queue.remove(hidden,'owner')
+  assert.equal(await version(),seen)
+  queue.remove(split,'owner')
+  assert.deepEqual(await listing(),[newer])
+  assert.notEqual(await version(),seen)
+  assert.equal(queue.channels.summary(queue.bots(),[],null).bots.find(b=>b.id===discord).sentToday,1)
+})
+
+test('History accepts copied X link variants and matches the exact status ID',async t=>{
+  const {get,sent,queue}=await fixture(t)
+  const wanted=sent(start)
+  for(let i=1;i<=11;i++)sent(start+i)
+  const supplemental=sent(start+15)
+  queue.db.prepare('UPDATE posts SET links=? WHERE id=?').run('https://fxtwitter.com/project/status/998811',supplemental)
+  for (const user of ['owner','editor']) {
+    for (const [q,id] of [
+      ['https://x.com/example/status/1?s=20',wanted],['mobile.twitter.com/example/status/1',wanted],
+      ['https://fxtwitter.com/i/web/status/1',wanted],['https://www.x.com/project/status/998811?ref=test',supplemental],
+      ['https://x.com/example/status/1',wanted]
+    ]) {
+      const result=await get('history?q='+encodeURIComponent(q),user)
+      assert.deepEqual(result.posts.map(p=>p.id),[id],q)
+    }
+  }
+})
+
+test('History API applies filters to the current grants and rejects ambiguous or invalid choices',async t=>{
+  const {get,sent,discord,telegram,queue}=await fixture(t)
+  const one=sent(start,[discord,telegram])
+  sent(start+1,[discord])
+  queue.db.prepare('UPDATE posts SET highlighted=1 WHERE id=?').run(one)
+  assert.deepEqual((await get('history?botId='+discord+'&highlightedOnly=1','editor')).posts.map(p=>p.id),[one])
+  assert.equal((await get('history?botId='+telegram)).posts.length,1)
+  await get('history?botId='+telegram,'editor',403)
+  await get('history?botId='+discord+'&botId='+telegram,'owner',400)
+  await get('history?highlightedOnly=on','owner',400)
+  await get('history?highlightedOnly=0&highlightedOnly=1','editor',400)
+  const poll=await get('state?view=history','editor')
+  assert.deepEqual(poll.bots,[{id:discord,platform:'discord',group:'Room 101'}])
+  queue.changeAccess('editor',[])
+  await get('history?botId='+discord,'editor',403)
+})

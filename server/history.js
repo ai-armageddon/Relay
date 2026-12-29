@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto'
-import { parseLinks } from './links.js'
+import { parseLinks, xStatus } from './links.js'
 
 const pageSize = 25
+// Pasted links often use a mobile or alternate hostname and tracking data.
+// A full status link searches for that exact ID, not a longer ID with the same prefix.
+const pastedStatus = /^(?:https?:\/\/)?(?:(?:www|mobile)\.)?(?:x|twitter|fxtwitter)\.com\/(?:\w{1,15}|i\/web)\/status\/(\d{1,22})(?=$|[/?#])/i
+const statusMatches = (url,links,id) => xStatus(url)===id || links.some(link=>xStatus(link)===id)
 const fields = 'id,url,links,handle,authorName,text,imageUrl,avatarUrl,state,creator,scheduledAt,manual,completedAt,createdAt,highlighted'
 
-function invalid(message) {
-  throw Object.assign(new Error(message), {status:400})
+function invalid(message, status = 400) {
+  throw Object.assign(new Error(message), {status})
 }
 
 function decode(before) {
@@ -57,6 +61,10 @@ export class PostReader {
     this.queue = queue
     const db = this.db = queue.db
     this.searchable = searchIndex(db)
+    if (!db.prepare("SELECT 1 FROM pragma_function_list WHERE name='relay_status_matches'").get()) {
+      db.function('relay_status_matches',{deterministic:true},(url,links,id)=>
+        +statusMatches(url,links ? links.split('\n') : [],id))
+    }
     // Keep a seekable feed per destination. A member with a sparse grant should
     // never have to read through the entire owner's archive to find one page.
     const needsTime = !db.prepare("PRAGMA table_info(deliveries)").all().some(c=>c.name==='historyAt')
@@ -93,6 +101,14 @@ export class PostReader {
       CREATE INDEX IF NOT EXISTS sent_routes ON deliveries(botId,historyAt,postId) WHERE historyAt IS NOT NULL;
       CREATE INDEX IF NOT EXISTS deleted_messages ON deliveries(deletedAt) WHERE deletedAt IS NOT NULL;
       CREATE INDEX IF NOT EXISTS deleted_routes ON deliveries(botId,deletedAt) WHERE deletedAt IS NOT NULL;
+      -- Older split posts can leave a member's archive without changing
+      -- its latest delivery. Keep a counter per route, never the post text.
+      CREATE TABLE IF NOT EXISTS history_removals(botId TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS removed_receipt AFTER DELETE ON deliveries
+      WHEN old.status='sent' BEGIN
+        INSERT INTO history_removals(botId,revision) VALUES(old.botId,1)
+          ON CONFLICT(botId) DO UPDATE SET revision=revision+1;
+      END;
       CREATE TRIGGER IF NOT EXISTS history_time AFTER UPDATE OF state,completedAt ON posts
       WHEN new.state='sent' OR old.state='sent' BEGIN
         UPDATE deliveries SET historyAt=CASE WHEN new.state='sent' THEN coalesce(historyAt,new.completedAt) END
@@ -106,7 +122,7 @@ export class PostReader {
 
   *visible(scope, rows) {
     const routes = this.db.prepare(`SELECT d.botId,d.status,d.error,b.platform,b.revision,COALESCE(d.sentLabel,b."group") AS "group",
-      d.sentAt,d.sentAccountId,d.sentTarget,d.sentMessageId,d.deletedAt,b.accountId
+      d.sentAt,d.historyAt,d.sentAccountId,d.sentTarget,d.sentMessageId,d.deletedAt,b.accountId
       FROM deliveries d JOIN bots b ON b.id=d.botId WHERE d.postId=? ORDER BY b.rowid`)
     for (const post of rows) {
       const access = this.queue.access(scope,post,routes.all(post.id))
@@ -116,12 +132,15 @@ export class PostReader {
       // A failure on another destination must not appear in this user's queue.
       if (!canManage && visible.every(d => d.status === 'sent')) {
         view.state = 'sent'
-        view.completedAt ??= view.scheduledAt ?? view.createdAt
+        const times = visible.map(d=>d.sentAt ?? d.historyAt).filter(Number.isFinite)
+        view.completedAt = times.length ? Math.max(...times) : view.completedAt ?? view.createdAt
+        view.manual = 0
         view.scheduledAt = null
       }
       const deliveries = visible.map(row => {
         const {botId,status,error,platform,revision,group,deletedAt} = row
         const delivery = {botId,status,error,platform,revision,group}
+        if (status==='sent' && row.sentAt!=null) delivery.sentAt=row.sentAt
         if (deletedAt != null) delivery.deletedAt = deletedAt
         else if (scope.admin && view.state === 'sent' && status === 'sent') {
           delivery.deletion = {blocked:this.queue.deletionBlock(row),target:row.sentTarget,sentAt:row.sentAt}
@@ -142,13 +161,25 @@ export class PostReader {
     const active = [...this.visible(scope,rows)]
     // The archive is append-only. Read its head from the index, including ties,
     // and track split deliveries that moved in or out of this member's history.
-    const latest = this.db.prepare(`SELECT max(postId),count(*) FROM deliveries WHERE botId=? AND historyAt=(
+    const latest = this.db.prepare(`SELECT max(postId),count(*),
+      (SELECT revision FROM history_removals WHERE botId=?) AS removals
+      FROM deliveries WHERE botId=? AND historyAt=(
       SELECT max(historyAt) FROM deliveries WHERE botId=? AND historyAt IS NOT NULL)`)
     const head = scope.admin
       ? this.db.prepare(`SELECT max(id),count(*) FROM posts WHERE state='sent' AND completedAt=(
           SELECT max(completedAt) FROM posts WHERE state='sent')`).get()
-      : [...scope.ids].map(id=>[id,latest.get(id,id)])
-    const partial = active.filter(post=>post.state==='sent').map(p=>[p.id,p.completedAt,p.deliveries])
+      : [...scope.ids].map(id=>[id,latest.get(id,id,id)])
+    // Confirmed copies are already indexed. Only legacy split records need
+    // a separate marker. A private rollover must not change this fingerprint.
+    const missingTime = this.db.prepare('SELECT 1 FROM deliveries WHERE postId=? AND botId=? AND historyAt IS NULL')
+    const partial = active.filter(post=>post.state==='sent' &&
+      post.deliveries.some(d=>d.sentAt==null && missingTime.get(post.id,d.botId)))
+      .map(p=>[p.id,p.completedAt,p.deliveries]).sort(([a],[b])=>a<b?-1:a>b?1:0)
+    // A receipt can already be indexed while a second visible copy is
+    // pending. Canceling that copy moves the post into History without
+    // adding another receipt. Ignore the order and timing of hidden work.
+    const unfinished=scope.admin ? [] : active.filter(p=>p.state!=='sent' &&
+      p.deliveries.some(d=>d.status==='sent')).map(p=>p.id).sort()
     // A deletion can change an older page. Only check visible destinations.
     const lastDelete = this.db.prepare(`SELECT max(deletedAt),count(*) FROM deliveries WHERE botId=? AND deletedAt=(
       SELECT max(deletedAt) FROM deliveries WHERE botId=? AND deletedAt IS NOT NULL)`)
@@ -156,7 +187,7 @@ export class PostReader {
       ? this.db.prepare(`SELECT max(deletedAt),count(*) FROM deliveries WHERE deletedAt=(
           SELECT max(deletedAt) FROM deliveries WHERE deletedAt IS NOT NULL)`).get()
       : [...scope.ids].map(id=>lastDelete.get(id,id))
-    const historyVersion = createHash('sha256').update(JSON.stringify([head,partial,deleted])).digest('base64url')
+    const historyVersion = createHash('sha256').update(JSON.stringify([head,partial,unfinished,deleted])).digest('base64url')
     if (historyOnly) return {posts:[],historyVersion}
     // Insert both cards at the first post's slot, even if another row has
     // the same time. Never disclose the existence of a hidden counterpart.
@@ -180,59 +211,93 @@ export class PostReader {
     return {posts:ordered,historyVersion}
   }
 
-  history(scope, {q='', before=null} = {}) {
+  history(scope, {q='', before=null, botId=null, highlightedOnly=false} = {}) {
     if (typeof q !== 'string' || q.length > 200 || q.includes('\0')) invalid('Search with up to 200 characters.')
     q = q.trim().replace(/^@(?=\w+$)/,'')
+    if (typeof highlightedOnly !== 'boolean') invalid('Choose whether to show only highlights.')
+    if (botId !== null && typeof botId !== 'string') invalid('Choose one destination.')
     const cursor = decode(before)
+    // Unknown and forbidden destinations must be indistinguishable.
+    if (botId !== null && !scope.ids.has(botId)) invalid('Select only destinations available to this login.',403)
     if (!scope.admin && !scope.ids.size) return {posts:[],next:null}
+    const statusId = q.match(pastedStatus)?.[1]
+    const needle = statusId ? '/status/'+statusId : q
     const args = []
     let source = 'posts p'
     let search = ''
-    if (q && this.searchable && [...q].length >= 3) {
+    if (needle && this.searchable && [...needle].length >= 3) {
       // Start with matching trigrams so rare terms avoid an archive scan.
       // Quote as one literal substring, including spaces, operators and punctuation.
       source = 'post_search CROSS JOIN posts p ON p.rowid=post_search.rowid'
       search = ' AND post_search MATCH ?'
-      args.push('"'+q.replaceAll('"','""')+'"')
+      args.push('"'+needle.replaceAll('"','""')+'"')
     } else if (q) {
       search = ' AND ('+['authorName','handle','text','url','links'].map(field=>
         'instr(lower(p.'+field+'),lower(?))').join(' OR ')+')'
-      args.push(q,q,q,q,q)
+      args.push(needle,needle,needle,needle,needle)
     }
-    const seek = cursor ? ' AND (p.completedAt,p.id) < (?,?)' : ''
-    const ids = new Set()
-    const collect = rows => rows.forEach(row=>ids.add(row.id))
-    if (scope.admin || q) {
-      const access = scope.admin ? '' : ` AND EXISTS (SELECT 1 FROM deliveries d
-        WHERE d.postId=p.id AND d.botId IN (SELECT value FROM json_each(?)))`
-      const grants = scope.admin ? [] : [JSON.stringify([...scope.ids])]
-      collect(this.db.prepare(`SELECT p.id FROM ${source} WHERE p.state='sent'${search}${access}${seek}
-        ORDER BY p.completedAt DESC,p.id DESC LIMIT ?`).all(...args,...grants,...(cursor ?? []),pageSize+1))
+    if (statusId) {
+      search += ' AND relay_status_matches(p.url,p.links,?)'
+      args.push(statusId)
+    }
+    const highlight = highlightedOnly ? ' AND p.highlighted=1' : ''
+    const dates = new Map()
+    const collect = rows => rows.forEach(({id,at})=>dates.set(id,at))
+    const selected = botId===null ? [...scope.ids] : [botId]
+    const slice = cursor ?? []
+    if (scope.admin && botId===null) {
+      // The owner's whole archive keeps the post completion order.
+      const seek = cursor ? ' AND (p.completedAt,p.id) < (?,?)' : ''
+      collect(this.db.prepare(`SELECT p.id,p.completedAt AS at FROM ${source}
+        WHERE p.state='sent'${search}${highlight}${seek}
+        ORDER BY p.completedAt DESC,p.id DESC LIMIT ?`).all(...args,...slice,pageSize+1))
+    } else if (q) {
+      // Seek *after* grouping. An older copy must not bring a post that
+      // was on the previous page back across the cursor.
+      const seek = cursor ? ' HAVING (max(d.historyAt),p.id) < (?,?)' : ''
+      collect(this.db.prepare(`SELECT p.id,max(d.historyAt) AS at FROM ${source}
+        JOIN deliveries d ON d.postId=p.id AND d.status='sent'
+        WHERE p.state='sent'${search}${highlight} AND d.historyAt IS NOT NULL
+          AND d.botId IN (SELECT value FROM json_each(?))
+        GROUP BY p.id${seek} ORDER BY at DESC,p.id DESC LIMIT ?`)
+        .all(...args,JSON.stringify(selected),...slice,pageSize+1))
     } else {
-      const recent = this.db.prepare(`SELECT postId AS id FROM deliveries WHERE botId=? AND historyAt IS NOT NULL
-        ${cursor ? 'AND (historyAt,postId) < (?,?)' : ''} ORDER BY historyAt DESC,postId DESC LIMIT ?`)
-      for (const bot of scope.ids) collect(recent.all(bot,...(cursor ?? []),pageSize+1))
+      // Keep the per-route index seek for sparse grants. For each post only
+      // its latest visible receipt contributes to the merged ordering.
+      const all = selected.length>1
+      const excludeOlder = all ? ` AND NOT EXISTS (SELECT 1 FROM deliveries newer
+        WHERE newer.postId=d.postId AND newer.status='sent' AND newer.historyAt>d.historyAt
+        AND newer.botId IN (SELECT value FROM json_each(?)))` : ''
+      const recent = this.db.prepare(`SELECT d.postId AS id, d.historyAt AS at FROM deliveries d
+        JOIN posts p ON p.id=d.postId AND p.state='sent'
+        WHERE d.botId=? AND d.historyAt IS NOT NULL AND d.status='sent'${highlight}${excludeOlder}
+        ${cursor ? 'AND (d.historyAt,d.postId) < (?,?)' : ''}
+        ORDER BY d.historyAt DESC,d.postId DESC LIMIT ?`)
+      const access = all ? [JSON.stringify(selected)] : []
+      for (const bot of selected) collect(recent.all(bot,...access,...slice,pageSize+1))
     }
-    // A partially delivered post is history only if all of this member's routes
-    // were sent. These candidates are confined to the small active index.
     if (!scope.admin) {
-      const rows = this.db.prepare(`SELECT ${fields} FROM posts p WHERE p.state!='sent'
-        AND EXISTS (SELECT 1 FROM deliveries d WHERE d.postId=p.id AND d.status='sent')
-        ${cursor ? 'AND (COALESCE(completedAt,scheduledAt,createdAt),id) < (?,?)' : ''}
-        ORDER BY COALESCE(completedAt,scheduledAt,createdAt) DESC,id DESC`).iterate(...(cursor ?? []))
-      let matched = 0
-      for (const p of this.visible(scope,rows)) {
-        if (p.state!=='sent') continue
-        if (q && ![p.authorName,p.handle,p.text,p.url,...(p.links ?? [])].some(v=>v?.toLowerCase().includes(q.toLowerCase()))) continue
-        ids.add(p.id)
-        if (++matched > pageSize) break
+      // Split posts live only in the small active index. The viewer must
+      // not see a hidden destination's scheduled time in results or cursors.
+      const rows = this.db.prepare(`SELECT ${fields} FROM posts p WHERE p.state!='sent'${highlight}
+        AND EXISTS (SELECT 1 FROM deliveries d WHERE d.postId=p.id AND d.status='sent'${botId===null?'':' AND d.botId=?'})`)
+        .iterate(...(botId===null ? [] : [botId]))
+      for (const post of this.visible(scope,rows)) {
+        if (post.state!=='sent') continue
+        const at = post.deliveries.find(d=>d.botId===botId)?.sentAt ?? post.completedAt
+        if (cursor && (at>cursor[0] || (at===cursor[0] && post.id>=cursor[1]))) continue
+        if (statusId && !statusMatches(post.url,post.links ?? [],statusId)) continue
+        if (q && !statusId && ![post.authorName,post.handle,post.text,post.url,...(post.links ?? [])]
+          .some(value=>value?.toLowerCase().includes(q.toLowerCase()))) continue
+        dates.set(post.id,at)
       }
     }
-    const rows = this.db.prepare(`SELECT ${fields} FROM posts WHERE id IN (SELECT value FROM json_each(?))
-      ORDER BY COALESCE(completedAt,scheduledAt,createdAt) DESC,id DESC LIMIT ?`).all(JSON.stringify([...ids]),pageSize+1)
-    const posts = [...this.visible(scope,rows.slice(0,pageSize))]
+    const ordered = [...dates.keys()].sort((a,b)=>dates.get(b)-dates.get(a) || (a<b ? 1 : a>b ? -1 : 0)).slice(0,pageSize)
+    const rows = this.db.prepare(`SELECT ${fields} FROM posts WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ordered))
+    const byId = new Map([...this.visible(scope,rows)].map(p=>[p.id,p]))
+    const posts = ordered.filter(id=>byId.has(id)).map(id=>({...byId.get(id),completedAt:dates.get(id)}))
     const last = posts.at(-1)
-    const next = rows.length > pageSize ? Buffer.from(JSON.stringify([last.completedAt,last.id])).toString('base64url') : null
+    const next = dates.size>pageSize && last ? Buffer.from(JSON.stringify([last.completedAt,last.id])).toString('base64url') : null
     return {posts,next}
   }
 }
