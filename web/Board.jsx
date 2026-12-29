@@ -3,6 +3,7 @@ import { MotionLayout } from './MotionLayout'
 import { canPair } from './PairPosts'
 import { HighlightPlan, RolloverNotice } from './HighlightPlan'
 import { DailyTimeline, DayCounts, dayKey, useDayMove } from './Daily'
+import { ClearFilters, PairContext, PipelineFilters, usePipelineFilters } from './PipelineFilters'
 import { Sun, Star, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, ChevronsLeft, ChevronsRight, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
 
@@ -114,7 +115,7 @@ function HighlightButton({post}) {
     aria-label={marked ? 'Remove highlight' : 'Highlight post'} aria-pressed={marked} disabled={busy} onClick={toggle}>{label}</button>
 }
 
-function PostCard({ post, drag, setDrag }) {
+function PostCard({ post, drag, setDrag, partner }) {
   const { show, edit, data } = usePortal()
   const active = selected(post)
   const held = post.state === 'held'
@@ -146,10 +147,11 @@ function PostCard({ post, drag, setDrag }) {
     setDrag(post)
   }
 
-  return <article className={['card',held && 'held',failed && 'failed',post.highlighted && 'highlighted',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
+  return <article className={['card',held && 'held',failed && 'failed',post.highlighted && 'highlighted',partner && 'pair-partner',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
     draggable={movable} onDragStart={start} onDragEnd={() => setDrag(null)}>
     {movable && <span className="grip" title={held ? 'Drag to Scheduled' : 'Drag to On hold'}><GripVertical size={18}/></span>}
     <div className="card-content">
+      {partner && <PairContext post={post}/>}
       <div className="card-head">
         <div className="row post-byline">
           <Author post={post} onPreview={preview}/>
@@ -200,8 +202,14 @@ function DropArt() {
 }
 
 // Keep the full queue on the timeline without mounting every card and image.
-function Cards({posts,render}) {
+function Cards({posts,render,filter}) {
   const [limit,setLimit] = useState(25)
+  // Start each new filter at its first page, without remounting shared cards.
+  const [applied,setApplied] = useState(filter)
+  if (applied !== filter) {
+    setApplied(filter)
+    setLimit(25)
+  }
   // Keep both halves of a pair on the same page.
   const pageEnd = n => posts[n]?.pairPosition === 2 ? n+1 : Math.min(n,posts.length)
   const end = pageEnd(limit)
@@ -221,9 +229,11 @@ export function Board() {
   const scheduled = data.posts.filter(p => p.state === 'queued' || p.state === 'sending')
   const held = data.posts.filter(p => p.state === 'held')
   const failed = data.posts.filter(p => p.state === 'failed')
+  const filters = usePipelineFilters()
+  const shown = {scheduled:filters.view(scheduled), held:filters.view(held), failed:filters.view(failed)}
   const blocked = deliveryBlock(data)
   const status = !data.deliveryEnabled ? 'Offline' : data.paused ? 'Paused' : data.manualOnly ? 'Manual only' : 'Active'
-  const card = post => <PostCard key={post.id} {...{post,drag,setDrag}}/>
+  const card = post => <PostCard key={post.id} {...{post,drag,setDrag}} partner={filters.partners.has(post.id)}/>
   function zone(area) {
     const allowed = drag && data.posts.some(p => p.id===drag.id && p.canManage && p.state===drag.state) &&
       (drag.state === 'held') !== (area === 'hold')
@@ -249,7 +259,7 @@ export function Board() {
     }
   }
   return <MotionLayout className="pipeline" watch={data}
-    items=".card, .section-head, .issues h2, .stack > .button, .empty, .dropbox, .highlight-plan, .daily-timeline, .notice">
+    items=".card, .section-head, .issues h2, .stack > .button, .empty, .dropbox, .highlight-plan, .daily-timeline, .pipeline-filters, .notice">
     <div className="title-row">
       <div className="row title"><h1>Pipeline</h1><span className={'status'+(blocked || data.manualOnly ? ' paused':'')}><i/>{status}</span></div>
       <div className="row actions">
@@ -262,13 +272,21 @@ export function Board() {
     {blocked ? <div className="notice" id="delivery-block"><CircleAlert size={17}/>{blocked} Scheduled delivery and Send now are unavailable.</div>
       : data.manualOnly && <div className="notice"><CircleAlert size={17}/>Automatic delivery is off. Only the owner can send a queued post now.</div>}
     {!data.bots.length && <div className="notice"><CircleAlert size={17}/>{data.user.admin ? 'No bots connected. New posts will be saved on hold.' : 'No destinations assigned. Your posts stay on hold until you can schedule them.'} <a href="#settings">Settings</a></div>}
-    <HighlightPlan/>
+    <HighlightPlan onFilter={id=>{
+      filters.set({destination:id,highlight:'main',query:''})
+      filters.input.current?.focus()
+    }}/>
     {data.daily && <DailyTimeline scheduled={scheduled}/>}
+    <PipelineFilters filters={filters}/>
     <div className="board">
       <section {...zone('schedule')}>
-        {failed.length > 0 && <div className="stack issues"><h2 id="needs-attention" tabIndex={-1}><CircleAlert size={18}/>Needs attention <span className="count" key={failed.length}>{failed.length}</span></h2><Cards posts={failed} render={card}/></div>}
+        {failed.length > 0 && <div className="stack issues"><h2 id="needs-attention" tabIndex={-1}><CircleAlert size={18}/>Needs attention <span className="count" key={shown.failed.count}>{shown.failed.count}</span></h2>
+          {/* Failure notifications link to this heading, so it stays even when no card matches. */}
+          <Cards posts={shown.failed.posts} render={card} filter={filters.key}/>
+          {!shown.failed.posts.length && <p className="filter-none">No posts here match your filters.</p>}
+        </div>}
         <div className="section-head">
-          <h2><Clock3 size={19}/>Scheduled <span className="count" key={scheduled.length}>{scheduled.length}</span></h2>
+          <h2><Clock3 size={19}/>Scheduled <span className="count" key={shown.scheduled.count}>{shown.scheduled.count}</span></h2>
           {!data.daily && <DayCounts posts={scheduled}/>}
           {!data.daily && (data.user.admin ? <div className="row schedule-actions">
             <button className="buffer" onClick={() => show('buffer')}><Timer size={15}/>{interval(data.buffer)} buffer<ChevronDown size={14}/></button>
@@ -276,17 +294,22 @@ export function Board() {
           </div> : <small>{interval(data.buffer)} buffer</small>)}
         </div>
         <div className="stack">
-          <Cards posts={scheduled} render={card}/>
-          {!scheduled.length && <div className="empty"><CalendarClock/><h3>No posts scheduled</h3><p>Add a link, save a post from X or drag a held post here.</p><button className="button" onClick={() => show('add')}><Plus size={16}/>Add post</button></div>}
+          <Cards posts={shown.scheduled.posts} render={card} filter={filters.key}/>
+          {filters.active ? !shown.scheduled.posts.length && <div className="empty"><CalendarClock/>
+            <h3>{filters.matches.size ? 'No scheduled posts match' : 'No matching posts'}</h3>
+            <p>Try a different author, phrase, link or filter.</p>
+            <ClearFilters onClear={filters.clear}/>
+          </div> : !scheduled.length && <div className="empty"><CalendarClock/><h3>No posts scheduled</h3><p>Add a link, save a post from X or drag a held post here.</p><button className="button" onClick={() => show('add')}><Plus size={16}/>Add post</button></div>}
         </div>
       </section>
       <section {...zone('hold')}>
         <div className="section-head">
-          <h2><Inbox size={20}/>On hold <span className="count" key={held.length}>{held.length}</span></h2>
+          <h2><Inbox size={20}/>On hold <span className="count" key={shown.held.count}>{shown.held.count}</span></h2>
           <button className="icon help" title="How On hold works" onClick={() => show('help')}><CircleHelp size={17}/></button>
         </div>
         <div className="stack">
-          <Cards posts={held} render={card}/>
+          <Cards posts={shown.held.posts} render={card} filter={filters.key}/>
+          {held.length > 0 && !shown.held.posts.length && <p className="filter-none">No held posts match your filters.</p>}
           <div className="dropbox"><DropArt/><b>Drag posts here to hold</b><p>They’ll stay here until you schedule them.</p></div>
         </div>
       </section>

@@ -3,6 +3,8 @@
 .review-destination:hover,.review-destination:hover svg { color:#bf421c }
 .channel-review { display:grid; grid-template-columns:minmax(0,1fr); gap:15px; min-width:0; font-variant-numeric:tabular-nums }
 .channel-review small { overflow-wrap:anywhere }
+.review-links { flex-wrap:wrap; gap:8px }
+.review-links .button { flex:1 1 140px; font-size:13px }
 .review-channel { display:flex; align-items:flex-start; gap:11px; min-width:0 }
 .review-channel > svg { margin-top:1px; color:var(--logo) }
 .review-channel > div { min-width:0; overflow-wrap:anywhere }

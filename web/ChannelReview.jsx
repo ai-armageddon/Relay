@@ -97,7 +97,7 @@ function PendingDays({items,today}) {
 }
 
 function Review({botId}) {
-  const {data} = usePortal()
+  const {data,show,busy,viewDestination} = usePortal()
   const bot = data.bots.find(b=>b.id === botId)
   // The board refreshes while this is open. Don't carry the review over to an edited route.
   const [revision] = useState(bot?.revision)
@@ -134,6 +134,10 @@ function Review({botId}) {
         <div><dt>Total planned</dt><dd>{items.length}</dd></div>
       </>}
     </dl>
+    <div className="row review-links">
+      <button type="button" className="button" disabled={busy} onClick={()=>viewDestination(bot.id,'pipeline')}>Show in Pipeline</button>
+      <button type="button" className="button" disabled={busy} onClick={()=>viewDestination(bot.id,'history')}>View History</button>
+    </div>
     {blocked && <p className="review-note">{blocked} Scheduled posts won’t go out until this changes.</p>}
     {!plan ? <p className="review-note">The delivery forecast isn’t available right now.</p> : <>
       {unplanned > 0 && <p className="review-note">{postCount(unplanned)} for this channel {unplanned === 1 ? 'has' : 'have'} no estimated day. Check {unplanned === 1 ? 'it' : 'them'} in Pipeline.</p>}

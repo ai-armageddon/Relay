@@ -26,7 +26,7 @@ function PlannedPosts({title,items,today,start=1}) {
   </div>
 }
 
-export function HighlightPlan() {
+export function HighlightPlan({onFilter}) {
   const {data,show,busy} = usePortal()
   const [open,setOpen] = useState(false)
   const main = data.user.admin && data.bots.find(bot=>bot.id===data.mainBotId)
@@ -66,7 +66,9 @@ export function HighlightPlan() {
       </div> : <p>No highlights are scheduled here. Star a scheduled post and select the main destination to add it.</p>}
       <div className="plan-foot">
         <small>Estimated days{plan.timeZone ? ' in '+plan.timeZone.replaceAll('_',' ') : ''}. They can change with the queue and limits.</small>
-        <button type="button" className="small-link" disabled={busy} aria-haspopup="dialog" onClick={()=>show('channelLimits')}>Channel limits</button>
+        {!!items.length && <button type="button" className="small-link" disabled={busy}
+          onClick={()=>{setOpen(false);onFilter(main.id)}}>Filter pending main copies</button>}
+        <button type="button" className="small-link" disabled={busy} aria-haspopup="dialog" onClick={()=>show('channelLimits',{botId:main.id})}>Channel limits</button>
       </div>
     </div>}
   </section>

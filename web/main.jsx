@@ -136,6 +136,7 @@ function Reset({token,onReset}) {
 
 // Bring the Needs attention column into view once the board has rendered.
 function review() {
+  window.dispatchEvent(new Event('relay-review-failures'))
   // Wait for the route change, which scrolls to the top, before scrolling down.
   const away = !['','#pipeline'].includes(location.hash)
   if (away) location.hash = '#pipeline'
@@ -166,6 +167,7 @@ function App() {
   const [data,setData] = useState(null)
   const [route,setRoute] = useState(location.hash)
   const [modal,setModal] = useState(null)
+  const [destinationView,setDestinationView] = useState(null)
   const [dialogError,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const [offline,setOffline] = useState(false)
@@ -179,6 +181,21 @@ function App() {
   const joining = !data?.offline && route.startsWith('#invite=')
   const resetting = !data?.offline && route.startsWith('#reset=')
   const show = useCallback((type, args={}) => { setModal({type, ...args}); setError('') }, [])
+  // A review shortcut preselects one filter for this visit only. Keep the
+  // destination out of the URL and discard it if the account or scope changes.
+  function viewDestination(botId,section) {
+    if (busy || !data.user?.admin || !data.bots.some(b=>b.id===botId)) return
+    const hash='#'+section
+    setDestinationView({botId,hash,scope:lastScope.current})
+    location.hash=hash
+  }
+  const initialDestination=destinationView?.hash===route && destinationView.scope===lastScope.current
+    ? destinationView.botId : ''
+  useEffect(()=>{
+    if (destinationView?.hash!==route) return
+    setDestinationView(null)
+    document.querySelector('main')?.focus({preventScroll:true})
+  },[destinationView,route])
   function close() { if (!busy) {setModal(null);setError('')} }
   async function refresh(initial=false) {
     const version = ++generation.current
@@ -274,11 +291,12 @@ function App() {
   function enter() {
     history.replaceState(null,'',location.pathname+location.search+'#pipeline');setRoute('#pipeline');setError('')
   }
-  return <Portal.Provider value={{data,modal,show,close,change,submit,edit,request,busy,dialogError,clearError:()=>setError('')}}>
+  return <Portal.Provider value={{data,modal,show,close,change,submit,edit,request,busy,dialogError,
+    initialDestination,viewDestination,clearError:()=>setError('')}}>
     {joining ? <Join token={route.slice('#invite='.length)} onJoined={enter}/>
       : resetting ? <Reset token={route.slice('#reset='.length)} onReset={enter}/> : data.user ? <>
       <Header current={current}/>
-      <main className="container">
+      <main className="container" tabIndex={-1}>
         {data.historyOnly && current!=='history' ? <p className="route-loading" role="status">Loading…</p> : <Page key={lastScope.current}/>}
       </main>
       <Modals/>

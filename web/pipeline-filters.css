@@ -1,0 +1,26 @@
+/* styles.css loads after this file, so selectors here are scoped to win over its element rules. */
+.pipeline-filters { margin:0 0 24px }
+.filter-controls { display:flex; flex-wrap:wrap; gap:9px }
+.filter-search { position:relative; display:flex; align-items:center; flex:1 1 260px; min-width:0 }
+.filter-search svg { position:absolute; left:12px; color:var(--muted); pointer-events:none }
+.pipeline-filters .filter-search input { min-height:40px; padding:8px 12px 8px 36px }
+.pipeline-filters select { flex:0 1 210px; min-width:0; min-height:40px; padding:8px 10px; border:1px solid #dcdedc; border-radius:9px; background:#fff; color:inherit; font:inherit; font-weight:430; text-overflow:ellipsis; cursor:pointer }
+.filter-summary.active { display:flex; align-items:center; justify-content:space-between; gap:8px 14px; margin-top:10px }
+.filter-summary > div { min-width:0 }
+.filter-summary [role=status] { font-size:13.5px; font-weight:580 }
+.filter-summary .button { flex:none; min-height:34px; padding:0 12px; font-size:13px }
+.board .count { white-space:nowrap; flex:none }
+.board .filter-none { font-size:13.5px }
+.card.pair-partner { border-style:dashed; border-color:#c9cac7; background:#fafaf8 }
+.card .pair-context { display:flex; align-items:flex-start; gap:6px; margin-bottom:9px; font-size:12.5px; line-height:1.45; color:#5f6267 }
+.pair-context svg { margin-top:2px }
+.pair-context b { color:#37393e }
+@media(max-width:560px) {
+  .pipeline-filters { margin-bottom:20px }
+  .filter-controls { gap:8px }
+  .filter-search { flex-basis:100% }
+  .pipeline-filters select { flex:1 1 0; font-size:16px }
+}
+@media(max-width:400px) {
+  .pipeline-filters select { flex-basis:100%; width:100% }
+}

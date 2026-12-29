@@ -18,7 +18,7 @@ The owner can reserve one connected channel, chat or topic per workspace for hig
 
 ### Review upcoming highlights
 
-Once a main destination is set, the owner can open **Pipeline → Review highlights**. The summary separates confirmed sends from posts planned for today and later. Select an entry to preview it. Only queued highlights with a pending main copy appear. Held posts and starred posts with the main destination deselected stay out of this list.
+Once a main destination is set, the owner can open **Pipeline → Review highlights**. The summary separates confirmed sends from posts planned for today and later. Select an entry to preview it. Only queued highlights with a pending main copy appear. Held posts and starred posts with the main destination deselected stay out of this list. Choose **Filter pending main copies** to work on the cards, including held drafts with a pending main copy.
 
 If a post can go to one channel today but another channel is full, a note on the card shows the delayed destination and its estimated day. Resuming a post can also open up an earlier day for another channel. A day chosen with **Next day** remains the earliest possible date. Manual changes, workspace limits, pauses and failures can shift delivery. Reviewing the list never sends or reschedules anything.
 
