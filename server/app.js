@@ -43,7 +43,12 @@ export function clientAddress(req, trustLoopbackProxy) {
 }
 
 export async function createApp(db, options) {
-  const { demo = false, origin, setup, trustLoopbackProxy } = options
+  const { demo = false, origin, setup, trustLoopbackProxy, offline } = options
+  if (offline && (options.production || demo || setup || options.deliveryEnabled !== false || options.telegramInbox ||
+      options.botFetch !== offline.fixtureFetch || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) ||
+      db.prepare('PRAGMA database_list').get().file !== '')) {
+    throw new Error('Offline fixtures require an isolated, delivery-disabled memory workspace.')
+  }
   const accounts = new Accounts(db)
   const queue = new Pipeline(db, { ...options, accounts,
     check:options.check ?? (bot => checkBot(bot, options.botFetch)),
@@ -93,7 +98,8 @@ export async function createApp(db, options) {
     const body = method === 'GET' ? {} : await readJSON(req)
     // Resolve the principal after the last asynchronous body read. Removal,
     // key revocation, or grant changes while uploading take effect here.
-    const user = isKey ? accounts.fromKey(/^Bearer (\S+)$/i.exec(authorization)?.[1]) : accounts.session(session)
+    const user = offline ? offline.localActor(req,path,body,origin)
+      : isKey ? accounts.fromKey(/^Bearer (\S+)$/i.exec(authorization)?.[1]) : accounts.session(session)
     if (isKey && !user) fail(401, 'Invalid extension key. Reconnect in extension options.')
     const record = (action, detail) => accounts.record(user,action,detail,isKey ? 'extension' : 'portal')
     const postDetail = id => queue.postDetail(id)
@@ -139,7 +145,7 @@ export async function createApp(db, options) {
     }
     if (isKey) fail(403, 'Sign in to the portal for this action.')
     if (method === 'GET' && path === '/api/state') {
-      const info = { user, demo, setup: !accounts.count(), needsCode: !accounts.count() && !!setupCode }
+      const info = { user, demo, ...(offline && {offline:true}), setup: !accounts.count(), needsCode: !accounts.count() && !!setupCode }
       if (!user) return info
       const scope = queue.scope(user.id)
       if (new URLSearchParams(req.url.split('?')[1]).get('view') === 'history') {
@@ -155,7 +161,7 @@ export async function createApp(db, options) {
         ...(user.admin && daily && {sentToday:queue.sentToday()}),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
         ...(user.admin && {invites:accounts.listInvites(),resets:accounts.listResets(),activity:accounts.activity(),
-          ...(!demo && {telegramInbox:inbox.view()})}),
+          ...(!demo && !offline && {telegramInbox:inbox.view()})}),
         ...queue.reader.board(scope), pairCandidate:queue.pairCandidate(scope,{allowWeb:true})?.id,
         bots: user.admin ? bots : bots.map(({id,platform,group,revision}) => ({id,platform,group,...(id===mainBotId && {revision})})) }
     }
@@ -352,9 +358,11 @@ export async function createApp(db, options) {
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https://pbs.twimg.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+    const images = offline ? "'self'" : "'self' https://pbs.twimg.com"
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src "+images+"; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
     try {
       const path = req.url.split('?')[0]
+      if (offline && req.headers.host !== new URL(origin).host) fail(403,'Use the local offline address.')
       if (demo && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host)) fail(403,'Local demo only.')
       if (path === '/healthz' && ['GET','HEAD'].includes(req.method)) {
         const ready = db.prepare('SELECT 1 FROM settings WHERE id=1').get()

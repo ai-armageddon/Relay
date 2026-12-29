@@ -10,6 +10,15 @@ See the [setup guide](docs/setup.md) for Docker Compose, portable releases, bot 
 
 ## Try it locally
 
+### Test Discord discovery and highlights offline
+
+With the development dependencies already installed, run `npm run local:offline` from this checkout. It rebuilds the portal in `dist/` and starts the regular `server/start.js` entry point with `--offline`. To reuse a current build, run `node server/start.js --offline`. Open [Settings](http://127.0.0.1:3931/#settings) in a browser. No extension or sign-in is needed. Use `PORT` to select a different local port.
+
+1. Under **Destinations**, choose **Find channels** beside **general**. Select sample channels and add them together. Refresh to check that your selections were saved.
+2. In **Pipeline**, toggle the star on a scheduled post. The sample workspace starts with **general** as the highlights-only destination and **bot-posts** as an ordinary destination. Highlighting adds **general** and preserves the other selections. Use **Settings → Main destination** to change the rule.
+
+This source-only mode binds to IPv4 loopback. A synthetic owner and a local Discord directory exercise the regular portal, API, discovery adapter and routing logic. No provider network, login, delivery or inbox is enabled. It ignores `DATA_DIR` and uses an in-memory database. Stop with Ctrl+C and restart to reset. Anyone able to reach that port on this computer can edit the samples, so use fictional data only. The separate `--demo` mode below disables discovery.
+
 ### Demo accounts and privacy
 
 Relay signs you in as **Alex**, the shared sample administrator. The account menu offers **Settings** and **Log out**. There is no profile editor for renaming Alex. **Local demo** opens an explanation, and **Close** simply dismisses it.

@@ -37,7 +37,7 @@ function BotAccounts() {
         <div className={'logo '+platform}><BrandIcon platform={platform} size={21}/></div>
         <b>{heading}</b>
         {accountId && <div className="row account-controls">
-          <button className="icon" aria-label={'Edit account '+name} title="Edit bot account" onClick={()=>show('editAccount',{account:destinations[0]})}><Pencil size={16}/></button>
+          {!data.offline && <button className="icon" aria-label={'Edit account '+name} title="Edit bot account" onClick={()=>show('editAccount',{account:destinations[0]})}><Pencil size={16}/></button>}
           <button className="button" onClick={()=>show('bot',{accountId})}>
             <Plus size={15}/>{addLabel(platform)}
           </button>
@@ -64,6 +64,7 @@ export function Settings() {
   const admin = data.user.admin
   return <MotionLayout className="narrow settings" watch={data} items="section">
     <div className="title-row"><h1>Settings</h1></div>
+    {data.offline && <div className="notice" role="status">Sample channels and posts stay in memory until restart. No credentials are needed. Relay cannot contact providers or send messages.</div>}
     <section>
       <div className="between row schedule-heading"><h2><Timer size={20}/>Automatic schedule</h2>
         {admin ? <button onClick={() => show('buffer')} className="button">{data.daily ? 'Spread over day' : interval(data.buffer)+' buffer'}<ChevronRight size={15}/></button>
@@ -73,11 +74,12 @@ export function Settings() {
     </section>
     <section>
       <div className="between row"><h2><Radio size={20}/>Destinations</h2>
-        {admin && <button className="button" onClick={() => show('bot')}><Plus size={16}/>Connect bot</button>}
+        {admin && !data.offline && <button className="button" onClick={() => show('bot')}><Plus size={16}/>Connect bot</button>}
       </div>
       {data.demo && <p>Delivery is simulated in this demo.</p>}
-      <p>{admin ? 'Connect a bot or add channels, chats and forum topics to a saved bot. New posts default to all your destinations. Assign member access under Team.'
-        : data.bots.length ? 'New posts use your assigned destinations by default. You can change your choices on each post.'
+      <p>{data.offline && admin ? 'Choose Find channels to add sample Discord channels. Use Main destination to reserve one for highlights.'
+        : admin ? 'Connect a bot or add channels, chats and forum topics to a saved bot. Assign member access under Team.'
+        : data.bots.length ? 'New posts use your eligible destinations by default. You can change your choices on each post.'
         : 'No destinations assigned. You can save posts on hold and ask the administrator for access.'}</p>
       {admin && <HighlightSettings/>}
       {admin ? <BotAccounts/> : data.bots.map(bot => <div className="setting-item" key={bot.id}>
@@ -85,8 +87,8 @@ export function Settings() {
         <div><b>{brand(bot.platform)} · {bot.group}</b>{bot.id===data.mainBotId && <small>Main destination · Highlights only</small>}</div>
       </div>)}
     </section>
-    {admin && data.telegramInbox && <TelegramInbox inbox={data.telegramInbox}/>}
-    <section>
+    {!data.offline && admin && data.telegramInbox && <TelegramInbox inbox={data.telegramInbox}/>}
+    {!data.offline && <section>
       <h2><Puzzle size={19}/>Chrome extension</h2>
       <p><a className="small-link" href="/relay-extension.zip" download>Download the extension</a> and unzip it. In Chrome’s extensions page, enable Developer mode and choose Load unpacked. Select the unzipped folder.</p>
       <p>In Relay’s extension options, enter this portal URL and your personal key, then choose Test &amp; save.</p>
@@ -96,8 +98,8 @@ export function Settings() {
           <button className="button" onClick={() => show('key')}>{data.hasKey ? 'Replace key' : 'Create key'}</button>
         </div>
       </div>
-    </section>
-    <section>
+    </section>}
+    {!data.offline && <section>
       <h2><UserRound size={20}/>Your account</h2>
       <div className="setting-item">
         <span className="avatar fallback">{data.user.username[0].toUpperCase()}</span>
@@ -105,13 +107,15 @@ export function Settings() {
         <div className="row actions"><button className="button" disabled={data.demo} aria-describedby={data.demo ? 'password-demo' : undefined} onClick={() => show('password')}><KeyRound size={15}/>Change password</button></div>
       </div>
       {data.demo && <p id="password-demo">The demo account password can’t be changed.</p>}
-    </section>
+    </section>}
     {admin && <section>
-      <div className="row between team-heading"><h2><Users size={20}/>Team</h2><div className="row team-buttons"><button onClick={() => show('user')} className="button"><Plus size={16}/>Add login</button><button onClick={() => show('invite')} className="button primary"><Link2 size={16}/>Invite member</button></div></div>
-      <p>Choose which destinations each member can see and use in Relay and the Chrome extension. New destinations need a separate grant.</p>
+      <div className="row between team-heading"><h2><Users size={20}/>Team</h2>
+        {!data.offline && <div className="row team-buttons"><button onClick={() => show('user')} className="button"><Plus size={16}/>Add login</button><button onClick={() => show('invite')} className="button primary"><Link2 size={16}/>Invite member</button></div>}
+      </div>
+      <p>Choose which destinations each member can see and use in Relay{!data.offline && ' and the Chrome extension'}. New destinations need a separate grant.</p>
       {data.users.map(user => {
         const groups = data.bots.filter(bot => user.botIds?.includes(bot.id)).map(bot => [brand(bot.platform),bot.name,bot.group].join(' · '))
-        const reset = !user.admin && data.resets?.find(reset => reset.userId === user.id)
+        const reset = !data.offline && !user.admin && data.resets?.find(reset => reset.userId === user.id)
         return <div key={user.id} className="setting-item team-row">
           <span className="avatar fallback">{user.username[0].toUpperCase()}</span>
           <div className="team-info"><b>{user.username}</b>
@@ -122,12 +126,14 @@ export function Settings() {
           </div>
           {!user.admin && <div className="row actions">
             <button className="button" aria-label={'Edit access for '+user.username} onClick={() => show('user',{member:user})}>Edit access</button>
-            <button className="button" aria-label={'Reset password for '+user.username} onClick={() => show('reset',{member:user})}>Reset password</button>
-            <button className="icon" title={'Remove '+user.username} onClick={() => show('confirm',{title:'Remove '+user.username+'?', message:'Their sessions and extension key will expire immediately. Relay cancels their pending deliveries. Messages already sent or in progress cannot be recalled.',path:'/users/'+user.id,label:'Remove'})}><Trash2 size={17}/></button>
+            {!data.offline && <>
+              <button className="button" aria-label={'Reset password for '+user.username} onClick={() => show('reset',{member:user})}>Reset password</button>
+              <button className="icon" title={'Remove '+user.username} onClick={() => show('confirm',{title:'Remove '+user.username+'?', message:'Their sessions and extension key will expire immediately. Relay cancels their pending deliveries. Messages already sent or in progress cannot be recalled.',path:'/users/'+user.id,label:'Remove'})}><Trash2 size={17}/></button>
+            </>}
           </div>}
         </div>
       })}
-      {!!data.invites?.length && <div className="pending-invites">
+      {!data.offline && !!data.invites?.length && <div className="pending-invites">
         <h3>Pending invitations</h3>
         {data.invites.map(invite => <div key={invite.id} className="setting-item team-row">
           <Link2 size={20}/>
@@ -649,8 +655,9 @@ function BotForm({platform,account,editing,initialTarget=''}) {
   const action = editing ? 'Save destination' : account ? addLabel(platform) : data.demo ? 'Connect demo bot' : 'Connect bot'
   return <div className="bot-form" role="group" aria-label={brand(platform)+' connection'}>
     {account && <SavedBot account={account}/>}
-    {editing ? <p>Current destination <b>{editing.group}</b></p>
-      : data.demo ? <p>Choose a sample destination. This demo never connects to a provider.</p>
+    {editing && <p>Current destination <b>{editing.group}</b></p>}
+    {data.offline ? <p>Use a sample Discord channel ID from 101 to 106.</p>
+      : editing ? null : data.demo ? <p>Choose a sample destination. This demo never connects to a provider.</p>
       : account ? <p>{discord ? 'Give this bot permission to view and send messages in the channel, then paste the channel ID or link.'
         : 'Add this bot with permission to post. Use a negative chat ID, public @username or topic link.'}</p> : <>
       <BotInstructions discord={discord}/>
@@ -664,7 +671,7 @@ function BotForm({platform,account,editing,initialTarget=''}) {
       {invalidTopic ? <small role="alert" className="error">Use a topic ID from 1 to 2147483647.</small> :
         <small>For a forum topic, enter its ID here or paste a topic link above. Clear this field if the ID differs from the link. For the main chat, use a chat ID or @username with this field blank.</small>}
     </div>}
-    {!data.demo && !discord && <details ref={finder} className="chat-finder">
+    {!data.offline && !data.demo && !discord && <details ref={finder} className="chat-finder">
       <summary>Find chat ID</summary>
       <p>In the group, send <code>/relay@YourBot</code> using your bot’s username. For a channel, check after a new channel post.</p>
       <p>Relay reads pending updates once. This can interrupt another app polling the same bot. For a shared bot, enter the ID manually.</p>
@@ -686,10 +693,10 @@ function BotForm({platform,account,editing,initialTarget=''}) {
         {checked ? <>
           <strong><Check size={16}/>{checked.group}</strong>
           <small>{checked.target}{!discord && !checked.threadId && ' · Main chat'}</small>
-          {!data.demo && checked.threadId != null && <small>Check the topic ID carefully. Relay verified the forum, but Telegram confirms the topic only during delivery.</small>}
-          {editing ? <p className="access-warning">Saving redirects pending posts to this destination. Existing member permissions will apply here too. Review the new location before saving.</p> :
+          {!data.offline && !data.demo && checked.threadId != null && <small>Check the topic ID carefully. Relay verified the forum, but Telegram confirms the topic only during delivery.</small>}
+          {editing ? <p className="access-warning">Saving redirects pending posts to this destination. Existing member permissions will apply here too. {editing.id===data.mainBotId && 'The new location will be the main destination and receive highlights only. '}Review the new location before saving.</p> :
             <small>Your new posts will include this destination by default. Existing posts stay unchanged. Members need access from Team.</small>}
-        </> : data.demo ? <small>Check the sample destination. No provider will be contacted.</small> :
+        </> : data.demo || data.offline ? <small>Check the sample destination. No provider will be contacted.</small> :
           <small>Relay checks access with {brand(platform)} without sending a message. {account ? 'Relay will use this bot’s saved connection.' : 'Your token is saved only after you confirm.'}</small>}
       </div>}
     <footer className="form-footer">
@@ -863,6 +870,8 @@ export function Credentials({ login=false }) {
 export function Modals() {
   const { modal, submit, data } = usePortal()
   if (!modal) return null
+  if (data.offline && (['key','editAccount','invite','reset','inbox','inboxLink','password'].includes(modal.type) ||
+    (modal.type==='bot' && !modal.accountId) || (modal.type==='user' && !modal.member))) return null
   switch (modal.type) {
     case 'key': return <KeyDialog/>
     case 'add': return <Add/>

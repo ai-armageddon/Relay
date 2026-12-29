@@ -39,14 +39,14 @@ function Header({ current }) {
       <nav>{pages.map(([id,label,Icon]) => <a key={id} href={'#'+id} aria-current={current===id ? 'page':undefined}><Icon size={17}/>{label}</a>)}</nav>
       <div className="account">
         {data.demo && <button title="About this local demo" className="demo" onClick={() => show('demo')}>Local demo</button>}
-        <Menu label="Account" className="user" trigger={<>
+        {data.offline ? <span className="status paused"><i/>Local offline</span> : <Menu label="Account" className="user" trigger={<>
           <Picture src={data.demo && data.user.admin ? 'sample:5' : ''} className="avatar" initials={data.user.username[0].toUpperCase()}/>
           <b>{data.user.username}</b><ChevronDown size={15}/>
         </>}>
           <small>{data.user.admin ? 'Administrator' : 'Member'} · {data.user.username}</small>
           <a href="#settings"><Cog/>Settings</a>
           <button onClick={() => signOut(change)}><LogOut/>Log out</button>
-        </Menu>
+        </Menu>}
       </div>
     </div>
   </header>
@@ -176,8 +176,8 @@ function App() {
   // A Send now request reports its own failure, so its post stays quiet here.
   const quiet = useRef('')
   const [current,title,,Page] = pages.find(([id]) => '#'+id === route) || pages[0]
-  const joining = route.startsWith('#invite=')
-  const resetting = route.startsWith('#reset=')
+  const joining = !data?.offline && route.startsWith('#invite=')
+  const resetting = !data?.offline && route.startsWith('#reset=')
   const show = useCallback((type, args={}) => { setModal({type, ...args}); setError('') }, [])
   function close() { if (!busy) {setModal(null);setError('')} }
   async function refresh(initial=false) {
@@ -190,7 +190,7 @@ function App() {
         state = await request(path)
       }
       if (version !== generation.current) return
-      const scope = state.user ? JSON.stringify([state.user.id, state.user.admin, state.bots.map(b=>b.id)]) : ''
+      const scope = state.user ? JSON.stringify([state.user.id, state.user.admin, state.offline, state.bots.map(b=>b.id)]) : ''
       if (!state.user || scope !== lastScope.current) failures.current = null
       // The history view carries no board, so keep the last baseline until the next full refresh.
       if (state.user && !state.historyOnly) {
@@ -270,6 +270,7 @@ function App() {
     else toast.error('Connection lost. Retrying…',{id:'offline',duration:Infinity,dismissible:false,closeButton:false})
   },[connected])
   if (!data) return <div className="loading"><Wordmark/>{offline && <p>Reconnecting to the server…</p>}</div>
+  if (data.offline && !data.user) return <div className="loading" role="alert">Restart the local offline workspace to reload the sample data.</div>
   function enter() {
     history.replaceState(null,'',location.pathname+location.search+'#pipeline');setRoute('#pipeline');setError('')
   }
