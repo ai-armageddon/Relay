@@ -304,10 +304,11 @@ export async function createApp(db, options) {
         accounts.revokeInvite(user,invite[1])
         return {}
       }
-      const discovery = path.match(/^\/api\/bots\/([a-f0-9-]+)\/(discover|add)$/)
+      const discovery = path.match(/^\/api\/bots\/([a-f0-9-]+)\/(discover|add|server)$/)
       if (method === 'POST' && discovery) {
         const [,id,action] = discovery
         if (action === 'discover') return queue.destinations.discover(id,body,user.id,telegramLookup)
+        if (action === 'server') return queue.destinations.identifyServer(id,body,user.id)
         return queue.destinations.addDiscovered(id,body,user.id,record)
       }
       if (method === 'POST' && ['/api/bots/telegram/chats','/api/bots/check'].includes(path)) {

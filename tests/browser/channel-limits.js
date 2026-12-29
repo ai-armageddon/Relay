@@ -2,11 +2,11 @@
 // a local dist/. Intercept every request, including all simulated mutations.
 async page => {
   const base = 'https://limits.invalid'
-  const general = {id:'a',platform:'discord',name:'Studio',group:'General',target:'101',revision:3,dailyLimit:null,sentToday:2}
-  const news = {id:'b',platform:'discord',name:'Studio',group:'News',target:'102',revision:0,dailyLimit:3,sentToday:3}
+  const general = {id:'a',platform:'discord',name:'Studio',group:'General',target:'101',guildId:'900',guildName:'Summit',revision:3,dailyLimit:null,sentToday:2}
+  const news = {id:'b',platform:'discord',name:'Studio',group:'News',target:'102',guildId:'900',guildName:'Summit',revision:0,dailyLimit:3,sentToday:3}
   const chat = {id:'c',platform:'telegram',name:'Courier',group:'Release announcements and updates',target:'-100123',revision:1,dailyLimit:null,sentToday:0}
   const state = {user:{id:'owner',admin:true,username:'Owner'},buffer:5,daily:null,users:[],posts:[],
-    bots:[general,news,chat],mainBotId:'a',canHighlight:true,deliveryEnabled:false,limitTimeZone:'Europe/Paris'}
+    bots:[general,chat,news],mainBotId:'a',canHighlight:true,deliveryEnabled:false,limitTimeZone:'Europe/Paris'}
   const dialog = page.getByRole('dialog')
   const button = (name,scope=page)=>scope.getByRole('button',{name,exact:true}).first()
   const field = name=>dialog.getByRole('spinbutton',{name:'Daily limit for '+name,exact:true})
@@ -52,6 +52,11 @@ async page => {
   await page.getByText('1 of 3 destinations have a daily limit.').waitFor()
   await button('Channel limits').click()
   await dialog.getByRole('heading',{name:'Channel limits'}).waitFor()
+  const groups=dialog.locator('.limit-group')
+  check((await groups.locator('h3').allTextContents()).join('|')==='Summit|Telegram','Discord and Telegram are interleaved')
+  check((await groups.first().locator('label').allTextContents()).join('|')==='General|News' &&
+    (await groups.last().locator('label').allTextContents()).join()==='Release announcements and updates',
+    'Channels did not stay with their server')
   check(await mainField.inputValue()==='' && await mainField.getAttribute('placeholder')==='No limit' &&
     await newsField.inputValue()==='3','Wrong initial limits')
   check(await dialog.getByText('Main destination · Highlights only').count()===1 &&

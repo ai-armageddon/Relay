@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
-import { BotError, checkIdentity, discoverDiscordChannels, discoverTelegramTopics } from './bots.js'
+import { BotError, checkIdentity, discordGuildName, discoverDiscordChannels, discoverTelegramTopics } from './bots.js'
 
 export function fail(status, message) {
   throw Object.assign(new Error(message), {status})
@@ -64,6 +64,10 @@ export class Destinations {
       db.exec(`ALTER TABLE deliveries ADD COLUMN sentLabel TEXT;
         UPDATE deliveries SET sentLabel=(SELECT "group" FROM bots WHERE id=deliveries.botId) WHERE status='sent'`)
     }
+    // One bot can belong to several servers and one server can use several
+    // bots. Never infer a server from the bot label or connection order.
+    if (!has('bots','guildId')) db.exec('ALTER TABLE bots ADD COLUMN guildId TEXT')
+    db.exec('CREATE TABLE IF NOT EXISTS discord_guilds(id TEXT PRIMARY KEY, name TEXT NOT NULL)')
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS active_route ON bots(platform,target,COALESCE(threadId,0))
       WHERE accountId IS NOT NULL`)
     for (const {secret} of db.prepare('SELECT secret FROM bot_accounts').iterate()) unseal(secret,this.queue.key)
@@ -71,7 +75,8 @@ export class Destinations {
 
   list() {
     return this.db.prepare(`SELECT b.id,b.accountId,b.platform,b.target,a.name,b."group",b.threadId,
-      b.revision,b.dailyLimit,a.revision AS accountRevision FROM bots b JOIN bot_accounts a ON a.id=b.accountId
+      b.revision,b.dailyLimit,a.revision AS accountRevision,b.guildId,g.name AS guildName
+      FROM bots b JOIN bot_accounts a ON a.id=b.accountId LEFT JOIN discord_guilds g ON g.id=b.guildId
       ORDER BY b.rowid`).all()
   }
 
@@ -171,9 +176,45 @@ export class Destinations {
 
   insert(accountId,platform,info) {
     const id = randomUUID()
-    this.db.prepare('INSERT INTO bots(id,accountId,platform,target,name,"group",threadId) VALUES(?,?,?,?,?,?,?)')
-      .run(id,accountId,platform,info.target,info.name,info.group,info.threadId ?? null)
+    this.db.prepare('INSERT INTO bots(id,accountId,platform,target,name,"group",threadId,guildId) VALUES(?,?,?,?,?,?,?,?)')
+      .run(id,accountId,platform,info.target,info.name,info.group,info.threadId ?? null,info.guildId ?? null)
     return id
+  }
+
+  // Update labels only for saved IDs confirmed by this server's directory.
+  // Limits, selections, grants and delivery revisions stay intact.
+  rememberGuild(source,{guildId,guildName,channels}) {
+    if (source.guildId && source.guildId!==guildId) stale()
+    if (guildName) this.db.prepare(`INSERT INTO discord_guilds(id,name) VALUES(?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name`).run(guildId,guildName)
+    const targets=[source.target,...channels.map(channel=>channel.id)]
+    this.db.prepare(`UPDATE bots SET guildId=? WHERE platform='discord' AND guildId IS NULL AND accountId IS NOT NULL
+      AND target IN (SELECT value FROM json_each(?))`).run(guildId,JSON.stringify(targets))
+  }
+
+  async discordDirectory(token,target) {
+    try {
+      const result=await discoverDiscordChannels({token,target},this.queue.botFetch)
+      const guildName=await discordGuildName({token,guildId:result.guildId},this.queue.botFetch)
+      return {...result,...(guildName && {guildName})}
+    } catch (error) {
+      if (error instanceof BotError) fail(400,error.message)
+      throw error
+    }
+  }
+
+  async identifyServer(id,input,owner) {
+    if (this.queue.demo || !this.queue.scope(owner).admin) fail(403,'Only the owner can look up Discord servers.')
+    if (Object.keys(input).some(k=>!['revision','accountRevision'].includes(k))) fail(400,'Choose a saved Discord channel.')
+    const source=this.source(id,input)
+    if (source.platform!=='discord') fail(400,'Choose a saved Discord channel.')
+    const result=await this.discordDirectory(this.token(source.accountId),source.target)
+    return this.queue.atomic(()=>{
+      this.source(id,source)
+      if (!this.queue.scope(owner).admin) fail(403,'Administrator access required.')
+      this.rememberGuild(source,result)
+      return {guildId:result.guildId,guildName:result.guildName}
+    })
   }
 
   source(id, {revision,accountRevision}) {
@@ -197,7 +238,7 @@ export class Destinations {
     let result
     try {
       result = platform === 'discord'
-        ? await discoverDiscordChannels({token,target},this.queue.botFetch)
+        ? await this.discordDirectory(token,target)
         : await telegramLookup(token,()=>discoverTelegramTopics({token,target,dedicated:input.dedicated},this.queue.botFetch))
     } catch (error) {
       if (error instanceof BotError) fail(400,error.message)
@@ -216,7 +257,8 @@ export class Destinations {
     const scanId = randomUUID()
     clearTimeout(this.scans.get(id)?.timer)
     const timer = setTimeout(()=>this.scans.delete(id),scanLifetime).unref()
-    this.scans.set(id,{scanId,owner,source,choices,timer,expires:this.queue.now()+scanLifetime})
+    this.scans.set(id,{scanId,owner,source,choices,timer,expires:this.queue.now()+scanLifetime,
+      guild:platform==='discord' ? result : null})
     return {scanId,...result}
   }
 
@@ -238,6 +280,7 @@ export class Destinations {
         this.assertFree(platform,route)
         return this.insert(accountId,platform,{...route,name})
       })
+      if (scan.guild) this.rememberGuild(scan.source,scan.guild)
       this.db.prepare('UPDATE bot_accounts SET revision=revision+1 WHERE id=?').run(accountId)
       for (const botId of added) record('destination.connected',{botId})
       return added
@@ -312,9 +355,10 @@ export class Destinations {
       if (this.account(before.accountId).revision!==input.accountRevision) stale()
       this.assertIdle(before.accountId)
       this.assertFree(before.platform,info,id)
-      const changed = this.db.prepare(`UPDATE bots SET target=?, "group"=?, threadId=?,revision=revision+1
+      const guildId=info.guildId ?? (before.target===info.target ? before.guildId : null)
+      const changed = this.db.prepare(`UPDATE bots SET target=?, "group"=?, threadId=?,guildId=?,revision=revision+1
         WHERE id=? AND accountId=? AND revision=?`)
-        .run(info.target,info.group,info.threadId ?? null,id,before.accountId,before.revision)
+        .run(info.target,info.group,info.threadId ?? null,guildId,id,before.accountId,before.revision)
       if (!changed.changes) stale()
       this.db.prepare('UPDATE bot_accounts SET revision=revision+1 WHERE id=?').run(before.accountId)
     })

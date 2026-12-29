@@ -4,10 +4,27 @@
 .limits-setting .button { margin-left:auto }
 .limit-usage { font-variant-numeric:tabular-nums }
 .limit-usage.full { color:#b13e19; font-weight:600 }
-.limit-list { display:grid; gap:7px; max-height:min(400px,44vh); overflow:auto; margin:0; padding:0; list-style:none; border-radius:10px }
-.limit-row { display:flex; align-items:center; gap:10px; min-width:0; border:1px solid var(--line); border-radius:10px; padding:10px 12px }
-.limit-row > svg { color:var(--logo) }
-.limit-row:focus-within { border-color:var(--edge); background:var(--bg) }
+dialog:has(.channel-limits) { width:min(556px,calc(100% - 32px)) }
+.dialog-inner:has(> .channel-limits) { display:flex; flex-direction:column; gap:13px; max-height:calc(100dvh - 36px) }
+.channel-limits { gap:14px; min-height:0 }
+.channel-limits > *:not(.limit-list) { flex:none }
+.limit-list { max-height:460px; min-height:min(180px,30vh); overflow:auto; border-radius:11px }
+.limit-list:not(:has(.limit-group)) { min-height:0 }
+.limit-list fieldset { display:grid; grid-template-columns:minmax(0,1fr); gap:13px }
+.limit-group { min-width:0; border:1px solid var(--line); border-radius:11px }
+.limit-heading { display:flex; align-items:center; position:sticky; top:0; z-index:1; gap:10px; padding:10px 12px; background:var(--bg); border-bottom:1px solid var(--edge); border-radius:10px 10px 0 0 }
+.limit-heading > svg { color:var(--logo) }
+.limit-heading > div { flex:1; min-width:0; overflow-wrap:anywhere }
+.limit-heading h3 { font-size:15px; letter-spacing:-.25px; line-height:1.35; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.limit-heading small { color:#5a6073; margin:2px 0 0; font-size:12px }
+.limit-heading .small-link { margin-top:5px; font-size:12.5px; text-align:left; color:var(--brand) }
+.limit-count { flex:none; padding:2px 8px; border-radius:12px; background:white; font-size:12px; font-weight:600; color:var(--brand); font-variant-numeric:tabular-nums }
+.limit-group ul { list-style:none; padding:0; margin:0 }
+.limit-row { display:flex; align-items:center; gap:10px; min-width:0; padding:11px 12px; scroll-margin-block-start:76px }
+.limit-row + .limit-row { border-top:1px solid var(--line) }
+.limit-row:last-child { border-radius:0 0 10px 10px }
+.limit-row > svg { color:var(--logo); margin-left:4px }
+.limit-row:focus-within { background:var(--bg) }
 .limit-info { flex:1; min-width:0; overflow-wrap:anywhere }
 .limit-info small { margin:2px 0 0; font-size:12px; color:#60636b }
 .limit-info .limit-main { color:#8f5206 }
@@ -16,7 +33,11 @@
 .limit-info .limit-usage.full { color:#b13e19 }
 .limit-row input { flex:none; width:98px; min-height:40px }
 .channel-limits .limit-zone { font-size:13px }
-.channel-limits .form-footer { flex-wrap:wrap }
+.channel-limits .form-footer { flex-wrap:wrap; margin-top:0 }
+@media(max-height:660px) {
+  .dialog-inner:has(> .channel-limits) { max-height:none }
+  .limit-list { max-height:50dvh }
+}
 @media(max-width:560px) {
   .settings .limits-setting > div { flex-basis:calc(100% - 30px); max-width:calc(100% - 30px) }
   .limits-setting .button { margin-left:27px }

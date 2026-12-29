@@ -45,6 +45,10 @@ If a post can go to one channel today but another channel is full, a note on the
 
 As the owner, open **Settings → Destinations → Channel limits**. Give each destination a whole number from 1 through 1,440 or leave it blank for unlimited delivery. Review the time zone and choose **Save limits**. No channel starts with a limit.
 
+Discord channels appear under their server, with Telegram chats and topics in a separate section below. Connecting a channel saves the server ID when Discord supplies it. Adding channels from **Find channels** also saves the server name when available. These labels do not change routing or combine channel allowances.
+
+Older Discord connections can lack server information. Relay keeps these channels together by bot until it can identify the server. **Look up server on Discord** reads the server directory for the first listed channel in that group and saves the verified details for matching connected channels. Repeat for any remaining servers. The lookup sends no messages and adds no destinations. Opening the limit editor and changing limits make no provider requests.
+
 Select any destination’s name in Settings to review its upcoming deliveries. **Set daily limit** or **Edit daily limit** opens the limit editor at that channel. Lists of five or more destinations have a search field. Owners can search by channel, bot or ID. Edited limits stay visible across searches. The remaining allowance uses confirmed deliveries and excludes unsent plans. A time zone change recalculates usage when you save.
 
 Use **Show in Pipeline** to see the channel’s active posts, or **View History** to check sent posts for that destination. The shortcut filters only that visit. Use **Clear filters** in Pipeline or **Clear all** in History to return to all your destinations.

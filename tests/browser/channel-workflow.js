@@ -77,11 +77,16 @@ async page => {
   await submit('Save my defaults')
 
   await button('Channel limits').click()
+  const summit=dialog.getByRole('group',{name:/Summit Community/})
+  await summit.getByRole('heading',{name:'Summit Community'}).waitFor()
+  check(await summit.getByRole('spinbutton').count()===6,'A Discord channel was missing from its server')
   // Leave several hours before the end of today, regardless of when the test runs.
   const zone=new Date().getUTCHours()>=20 ? 'Asia/Tokyo' : 'UTC'
   await dialog.getByRole('combobox',{name:/Time zone/}).selectOption(zone)
   const filter=dialog.getByRole('searchbox',{name:'Search connected destinations'})
   const mainLimit=dialog.getByRole('spinbutton',{name:/Discord · general/})
+  await filter.fill('summit community')
+  check(await summit.getByRole('spinbutton').count()===6,'Server name did not find all six channels')
   await filter.fill('101')
   check(await dialog.getByRole('spinbutton').count()===1,'Searching by channel ID did not narrow down the inputs')
   await filter.press('Enter')

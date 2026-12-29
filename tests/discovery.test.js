@@ -32,6 +32,7 @@ async function fixture(t, demo=false) {
   const provider = {
     'users/@me':{bot:true, id:'12', username:'publisher'},
     'channels/101':channels[0],
+    'guilds/900':{id:'900',name:'Studio server',description:'private fixture data'},
     'guilds/900/channels':channels,
     getMe:{is_bot:true, id:1234, username:'relay_bot'},
     getChat:forum,
@@ -105,6 +106,7 @@ test('Discord scan is read-only and adding selected channels reuses the saved ac
   const result = await request(scan(source),revisions(source))
   assert.ok(result.scanId)
   assert.equal(result.guildId,'900')
+  assert.equal(result.guildName,'Studio server')
   assert.ok(result.channels.some(c=>c.id===news && c.name==='news'))
   assert.deepEqual(await request('state'),before)
   calls.length = 0
@@ -115,14 +117,96 @@ test('Discord scan is read-only and adding selected channels reuses the saved ac
   const added = after.bots.filter(b=>botIds.includes(b.id))
   assert.deepEqual(added.map(b=>b.target).sort(),['103',news])
   assert.ok(added.every(b=>b.accountId===source.accountId))
+  assert.ok(after.bots.every(b=>b.guildId==='900' && b.guildName==='Studio server'))
   assert.equal(added.find(b=>b.target===news).group,'news')
   assert.ok(added.every(b=>after.activity.events.some(e=>e.action==='destination.connected' && e.detail.botId===b.id)))
   assert.deepEqual(after.posts,before.posts)
   assert.ok(!JSON.stringify(after).includes(result.scanId))
   const member = await request('state',null,200,'member')
   assert.deepEqual(member.bots.map(b=>b.id),[source.id])
+  assert.ok(!JSON.stringify(member).includes('Studio server') && !('guildId' in member.bots[0]))
   await request(add(source),selection,'denied')
   assert.deepEqual(calls,[])
+})
+
+test('old channels can be identified by the owner without touching limits, grants or other servers',async t=>{
+  const {queue,connect,request,provider,calls}=await fixture(t)
+  provider['channels/103']=channels[2]
+  provider['channels/104']={id:'104',type:0,guild_id:'901',name:'other'}
+  const anchor=await connect(discord)
+  const chat=await connect(telegram)
+  const events=await connect({...discord,target:'103'})
+  const other=await connect({...discord,target:'104'})
+  assert.equal(anchor.guildId,'900')
+  assert.equal(other.guildId,'901')
+  assert.equal(other.accountId,anchor.accountId)
+  queue.changeAccess('member',[anchor.id])
+  queue.channels.configure({timeZone:'UTC',previousTimeZone:queue.channels.zone(),limits:queue.bots().map(b=>({
+    id:b.id,revision:b.revision,previousLimit:null,limit:b.id===events.id?6:null
+  }))},'owner')
+  // Recreate the earlier schema with only channel and bot labels.
+  queue.db.exec('ALTER TABLE bots DROP COLUMN guildId; DROP TABLE discord_guilds')
+  queue.atomic(()=>queue.destinations.migrate())
+  const before=await request('state')
+  assert.ok(before.bots.every(b=>b.guildId===null))
+  const source=before.bots.find(b=>b.id===anchor.id)
+  const path='bots/'+source.id+'/server'
+  for (const actor of ['member','extension','anonymous']) await request(path,revisions(source),'denied',actor)
+  await request(path,{...revisions(source),guildId:'901'},400)
+  await request('bots/'+chat.id+'/server',revisions(chat),400)
+  assert.deepEqual(calls,[])
+  assert.deepEqual(await request(path,revisions(source)),{guildId:'900',guildName:'Studio server'})
+  assert.deepEqual(calls,['channels/101','guilds/900/channels','guilds/900'])
+  calls.length=0
+  const after=await request('state')
+  for (const row of before.bots) {
+    const grouped=[source.id,events.id].includes(row.id)
+    assert.deepEqual(after.bots.find(b=>b.id===row.id),grouped ? {...row,guildId:'900',guildName:'Studio server'} : row)
+  }
+  assert.deepEqual(after.users,before.users)
+  assert.deepEqual(after.posts,before.posts)
+  queue.atomic(()=>queue.destinations.migrate())
+  assert.equal(queue.bots().find(b=>b.id===events.id).guildName,'Studio server')
+  assert.deepEqual(calls,[])
+  provider['channels/105']={...provider['channels/104'],id:'105'}
+  await queue.destinations.editRoute(events.id,{...after.bots.find(b=>b.id===events.id),target:'105'})
+  const moved=queue.bots().find(b=>b.id===events.id)
+  assert.equal(moved.guildId,'901')
+  assert.equal(moved.guildName,null)
+  assert.equal(moved.dailyLimit,6)
+})
+
+test('server lookups ignore mismatched or unsafe names and reject stale connections',async t=>{
+  const {connect,queue,provider,request}=await fixture(t)
+  const source=await connect(discord)
+  const path='bots/'+source.id+'/server'
+  for (const bad of [{id:'901',name:'Other'},{id:'900',name:'Bad\u202eName'},null]) {
+    provider['guilds/900']=bad
+    assert.deepEqual(await request(path,revisions(source)),{guildId:'900'})
+    assert.equal(queue.bots()[0].guildName,null)
+  }
+  const lookup=Promise.withResolvers()
+  provider['guilds/900']=lookup.promise
+  const pending=request(path,revisions(source),409)
+  await new Promise(resolve=>setImmediate(resolve))
+  await queue.destinations.editAccount(source.accountId,{name:'Renamed',accountRevision:source.accountRevision})
+  lookup.resolve({id:'900',name:'Old result'})
+  await pending
+  assert.equal(queue.bots()[0].guildName,null)
+})
+
+test('a conflicting directory response cannot move a verified channel to a different server',async t=>{
+  const {connect,queue,provider,request}=await fixture(t)
+  const source=await connect(discord)
+  const path='bots/'+source.id+'/server'
+  await request(path,revisions(source))
+  provider['channels/101']={...channels[0],guild_id:'901'}
+  provider['guilds/901/channels']=[provider['channels/101']]
+  provider['guilds/901']={id:'901',name:'Unexpected'}
+  await request(path,revisions(source),409)
+  const [saved]=queue.bots()
+  assert.equal(saved.guildId,'900')
+  assert.equal(saved.guildName,'Studio server')
 })
 
 test('Telegram topic lookup requires consent and rejects a bot already reading updates for the inbox',async t=>{

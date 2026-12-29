@@ -177,6 +177,20 @@ function directoryName(value) {
   return value.trim() || undefined
 }
 
+// The guild ID comes from a verified Discord channel. The name is optional:
+// losing access to the guild overview must not break an existing destination.
+export async function discordGuildName({token,guildId},fetchImpl=fetch) {
+  const bot={platform:'discord',token}
+  validateIdentity(bot)
+  if (!discordId(guildId)) throw new BotError('Choose a verified Discord server.')
+  try {
+    const guild=await request(bot,'guilds/'+guildId,undefined,fetchImpl,{timeout:4000})
+    if (guild?.id===guildId) return directoryName(guild.name)
+  } catch (error) {
+    if (!(error instanceof BotError)) throw error
+  }
+}
+
 // The Bot API has no complete topic directory. Inspect only topic events in
 // this chat, in update order so that a rename or reopen supersedes an old one.
 export async function discoverTelegramTopics({token, target, dedicated}, fetchImpl = fetch) {
@@ -326,10 +340,12 @@ export async function checkBot(input, fetchImpl = fetch) {
   const me = await identity(bot, fetchImpl)
   if (bot.platform === 'discord') {
     const channel = await request(bot, `channels/${bot.target}`, undefined, fetchImpl)
-    if (typeof channel.name !== 'string' || !channel.name || ![0, 5, 10, 11, 12].includes(channel.type)) {
+    if ((channel.id!=null && channel.id!==bot.target) ||
+        typeof channel.name !== 'string' || !channel.name || ![0, 5, 10, 11, 12].includes(channel.type)) {
       throw new BotError('Choose a Discord text channel, announcement channel or thread.')
     }
-    return { ...me, group: channel.name, ...(bot.target !== input.target && {target:bot.target}) }
+    const guildId=channel.id===bot.target && discordId(channel.guild_id) ? channel.guild_id : null
+    return { ...me, group:channel.name, ...(guildId && {guildId}), ...(bot.target !== input.target && {target:bot.target}) }
   }
   const chat = await request(bot, 'getChat', { chat_id: bot.target }, fetchImpl)
   if (typeof chat?.title !== 'string' || !chat.title || !chatId(chat.id) || !supportedChats.has(chat.type) ||

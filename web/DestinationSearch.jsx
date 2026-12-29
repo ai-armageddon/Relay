@@ -7,19 +7,19 @@ import { brand, destinationLabel, usePortal } from './shared'
 export function useDestinationSearch(bots) {
   const [value,setValue]=useState('')
   const query=value.trim().toLowerCase().replace(/^#/,'')
-  const matches=query ? bots.filter(bot=>[brand(bot.platform),destinationLabel(bot,bots),bot.name,bot.target,bot.threadId]
+  const matches=query ? bots.filter(bot=>[brand(bot.platform),destinationLabel(bot,bots),bot.name,bot.target,bot.threadId,bot.guildName,bot.guildId]
     .some(part=>part!=null && String(part).toLowerCase().includes(query))) : bots
   return {value,setValue,query,matches,ids:new Set(matches.map(bot=>bot.id)),total:bots.length}
 }
 
-export function DestinationSearch({search,label,children}) {
+export function DestinationSearch({search,label,placeholder,disabled,children}) {
   const {data}=usePortal()
   const {value,setValue,query,matches,total}=search
   if (total<5 && !value) return null
   return <div className="destination-search">
     <div>
       <Search size={16} aria-hidden="true"/>
-      <input type="search" aria-label={label} placeholder={data.user.admin ? 'Search by channel, bot or ID' : 'Search channels'}
+      <input type="search" disabled={disabled} aria-label={label} placeholder={placeholder ?? (data.user.admin ? 'Search by channel, bot or ID' : 'Search channels')}
         value={value} onChange={event=>setValue(event.target.value)} autoComplete="off"
         onKeyDown={event=>{if (event.key==='Enter') event.preventDefault()}}/>
     </div>

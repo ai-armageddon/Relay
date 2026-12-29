@@ -16,6 +16,7 @@ export async function fixtureFetch(url,options) {
   const {origin,pathname} = new URL(url)
   if (origin!=='https://discord.com' || options.method!=='GET') throw new Error('Unavailable offline.')
   if (pathname==='/api/v10/users/@me') return Response.json({id:'1000',bot:true,username:'Relay Studio'})
+  if (pathname==='/api/v10/guilds/'+guild) return Response.json({id:guild,name:'Summit Community'})
   if (pathname==='/api/v10/guilds/'+guild+'/channels') return Response.json(channels)
   const channel=channels.find(c=>pathname==='/api/v10/channels/'+c.id)
   return channel ? Response.json(channel) : Response.json({},{status:404})
@@ -32,7 +33,7 @@ export function localActor(req,path,body,origin) {
   const allowed =
     (method==='GET' && ['/api/state','/api/history','/api/activity'].includes(path)) ||
     (method==='POST' && ['/api/posts','/api/posts/pair','/api/posts/highlights'].includes(path)) ||
-    (method==='POST' && /^\/api\/bots\/[a-f0-9-]+\/(discover|add)$/.test(path)) ||
+    (method==='POST' && /^\/api\/bots\/[a-f0-9-]+\/(discover|add|server)$/.test(path)) ||
     (method==='POST' && ['/api/bots','/api/bots/check'].includes(path) && body.accountId && body.platform==='discord') ||
     (method==='PATCH' && ['/api/settings/highlights','/api/settings/channel-limits','/api/settings/default-destinations','/api/settings'].includes(path)) ||
     (method==='PATCH' && /^\/api\/users\/[a-f0-9-]+\/access$/.test(path)) ||
