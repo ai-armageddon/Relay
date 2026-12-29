@@ -130,6 +130,16 @@ main.container { padding:42px 0 72px }
 .card:hover .grip { color:#8c8e91 }
 .card-content { position:relative; min-width:0; flex:1 }
 .card-head { height:32px }
+.post-byline { min-width:0; gap:8px; container-type:inline-size; flex:1 }
+.post-highlight { display:inline-flex; align-items:center; gap:5px; padding:5px 8px; min-height:28px; border-radius:7px; flex:none; font-size:12px; font-weight:560; color:#676b71 }
+button.post-highlight:hover:enabled,.post-highlight.marked { background:#fff2cd; color:#8f5206 }
+.post-highlight.marked svg { color:#be7208 }
+.card.highlighted { border-color:#efd291; background:linear-gradient(112deg,#fffbef 0%,white 48%) }
+.card.highlighted[draggable=true]:hover { border-color:#d4a651 }
+@container (max-width:330px) {
+  .post-highlight { padding-inline:7px }
+  .post-highlight span { display:none }
+}
 .card-head .trigger { margin-right:-6px }
 .author { min-width:0; gap:7px; line-height:1.4; letter-spacing:-.15px }
 .author strong, .handle { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
@@ -151,7 +161,7 @@ main.container { padding:42px 0 72px }
 .thumbnail { border-radius:10px; width:141px; height:89px; background-color:#f3f3f2; box-shadow:inset 0 0 0 1px #0000000a }
 .thumbnail.sample { background-size:303% auto }
 .card:not(.held) .thumbnail { margin:-38px 28px 0 0 }
-.card:has(.thumbnail):not(.held) .author { max-width:calc(100% - 182px) }
+.card:has(.thumbnail):not(.held) .post-byline { max-width:calc(100% - 182px) }
 .card-footer { min-height:54px; padding:11px 0; border-top:1px solid #eeeef0; flex-wrap:wrap }
 .time,.sent-mark { color:#505358; font-size:13px; gap:7px; font-weight:510; letter-spacing:-.1px; display:flex; align-items:center; padding:5px 6px; margin-left:-6px; border-radius:7px }
 .time svg, .pin { color:#76797e }
@@ -174,6 +184,8 @@ main.container { padding:42px 0 72px }
 .target[aria-pressed=true],.badges span { color:var(--brand); border-color:var(--edge); background:var(--bg) }
 .target[aria-pressed=true] svg,.badges svg,.logo svg,.choice button[aria-pressed=true] svg { color:var(--logo) }
 .target[aria-pressed=false] { color:#96999e; background:white; border-color:#e5e6e7 }
+.target.main-target:disabled:not([aria-pressed=true]) { color:#75633b; background:#fffcf5; border-color:#e6d8bc; border-style:dashed }
+.target.main-target .lucide-star { color:#ab6912 }
 .target:hover:enabled { border-color:var(--logo); color:var(--brand) }
 .sent-mark svg { color:#24985f }
 .badges { gap:6px; flex-wrap:wrap }
@@ -285,7 +297,7 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
   .card:not(.held) .target span { display:none }
   .card:not(.held) .target { padding-inline:8px }
   .card:not(.held) .thumbnail { margin:0; width:85px; height:73px }
-  .card:has(.thumbnail):not(.held) .author { max-width:100% }
+  .card:has(.thumbnail):not(.held) .post-byline { max-width:100% }
   .card-head { gap:4px }
   .bar { gap:30px }
   nav { gap:21px }
@@ -302,7 +314,7 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
   .wordmark img { width:31px; height:31px }
   .card:not(.held) .target span { display:inline }
   .card:not(.held) .thumbnail { width:120px; height:82px; margin:-38px 24px 0 0 }
-  .card:has(.thumbnail):not(.held) .author { max-width:calc(100% - 154px) }
+  .card:has(.thumbnail):not(.held) .post-byline { max-width:calc(100% - 154px) }
   main.container { padding-top:30px }
   h1 { font-size:30px }
   .title-row { margin-bottom:26px; flex-wrap:wrap }
@@ -333,7 +345,7 @@ form .target { min-height:34px; padding:0 13px; font-size:13.5px }
   .card,.card.held,.card[draggable=false] { padding:15px 15px 0; border-radius:14px }
   .grip { display:none }
   .card:not(.held) .thumbnail { width:79px; height:69px; margin:0 }
-  .card:has(.thumbnail):not(.held) .author { max-width:100% }
+  .card:has(.thumbnail):not(.held) .post-byline { max-width:100% }
   .post-body { gap:12px; padding:12px 0 14px }
   .card .post-text { font-size:14px; line-height:1.5 }
   .card .target span,.card:not(.held) .target span,.badges span { font-size:0; gap:0 }

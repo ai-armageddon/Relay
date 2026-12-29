@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
-import { Check, ChevronDown, History, Info, RotateCw, Search, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, History, Info, RotateCw, Search, Star, Trash2, X } from 'lucide-react'
 import { Author, BrandIcon, CardBody, Dialog, PostLinks, brand, isSample, usePortal, when } from './shared'
 
 function DeleteMessage({post,onDeleted}) {
@@ -60,6 +60,7 @@ const HistoryItem = memo(function HistoryItem({post,show}) {
         <time className="sent-mark" dateTime={new Date(post.completedAt).toISOString()}>
           <Check size={16} aria-hidden="true"/>{when(post.completedAt)}
         </time>
+        {post.highlighted && <span className="post-highlight marked"><Star size={14} fill="currentColor"/>Highlighted</span>}
         <div className="row badges">{post.deliveries.map(d =>
           <span className={d.platform+(d.deletedAt != null ? ' removed' : '')}
             title={brand(d.platform)+' · '+d.group+(d.deletedAt != null ? ' · Deleted '+when(d.deletedAt) : '')} key={d.botId}>

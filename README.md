@@ -41,7 +41,7 @@ On first start, normal local mode automatically creates a database, an encryptio
 
 1. Use the one-time code in the private `data/setup-code` file to complete the first-run screen. The terminal reports the file's location. Relay removes the file after administrator setup. Keep the code private.
 2. In **Settings → Team → Invite member**, select the destinations the recipient may manage and create a single-use link (expires in seven days). Share it privately; they choose their username and password. Usernames use 3–32 letters, digits, underscores, hyphens or dots; passwords must be 10–256 characters. The owner controls bots, memberships, pause and scheduling, can revoke unused invitations, and can change grants with **Edit access**. Members see only their permitted routes. **Team activity** shows the owner the actions performed by each account.
-3. In **Settings → Destinations**, choose **Connect bot**. Connect additional accounts or add channels, chats and topics under a saved account. New posts default to your permitted destinations. A post without destinations starts on hold.
+3. In **Settings → Destinations**, choose **Connect bot**. Connect additional accounts or add channels, chats and topics under a saved account. New posts start with your permitted destinations except the optional [main destination](docs/routing.md#highlights). A post without destinations starts on hold.
 4. Each person pairs their own extension using the steps below. Removing a member invalidates their sessions and key. Their saved posts remain in the workspace.
 5. Anyone signed in can use **Change password**, which signs out their other sessions. Relay sends no email. For a member who forgot theirs, the owner creates a single-use **Reset password** link under Team (expires in 24 hours) and shares it privately. Their grants, queued posts and extension key are kept. See [password recovery](docs/access.md#passwords-and-recovery).
 
@@ -85,6 +85,10 @@ To upgrade, use the matching server and portal build, reload the updated unpacke
 After connecting a Discord channel or a Telegram forum, you can [find more destinations](docs/routing.md#find-more-destinations) and add several at once. Open **Settings → Destinations → Find channels** or **Find topics** to scan again. Telegram results depend on recent bot activity.
 
 The portal checks bot identity and destination visibility before saving. It sends no test message. Actual delivery requires posting permissions. Use the pencil beside an account or destination to edit it. Review pending routing changes before saving. Bot credentials belong in the portal only.
+
+### Highlight a post
+
+To reserve a channel such as **General** for highlights, the owner chooses **Settings → Destinations → Main destination**, selects the channel and saves. This setting starts off. Use the star on a Pipeline card or check **Highlight** in **Add post** to include the main destination. Review the other selected destinations before scheduling. [See how highlights affect queued posts](docs/routing.md#highlights).
 
 ## Schedule and delivery
 

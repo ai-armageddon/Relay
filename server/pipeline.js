@@ -74,6 +74,12 @@ export class Pipeline {
       if (!db.prepare('PRAGMA table_info(posts)').all().some(column => column.name === 'links')) {
         db.exec('ALTER TABLE posts ADD COLUMN links TEXT')
       }
+      if (!db.prepare('PRAGMA table_info(settings)').all().some(c=>c.name==='mainBotId')) {
+        db.exec('ALTER TABLE settings ADD COLUMN mainBotId TEXT REFERENCES bots(id)')
+      }
+      if (!db.prepare('PRAGMA table_info(posts)').all().some(c=>c.name==='highlighted')) {
+        db.exec('ALTER TABLE posts ADD COLUMN highlighted INTEGER NOT NULL DEFAULT 0 CHECK(highlighted IN (0,1))')
+      }
       this.destinations.migrate()
       this.reader = new PostReader(this)
       // Legacy rows only identify the original submitter. No implicit grants.
@@ -81,12 +87,18 @@ export class Pipeline {
         db.exec(`ALTER TABLE deliveries ADD COLUMN authorizedBy TEXT;
           UPDATE deliveries SET authorizedBy=(SELECT creator FROM posts WHERE id=deliveries.postId)`)
       }
-      db.exec(`CREATE VIEW IF NOT EXISTS permitted_deliveries AS
+      // Upgrade older workspaces too. This view is checked immediately before
+      // every provider call, including retries, paired posts and Send now.
+      db.exec(`DROP VIEW IF EXISTS permitted_deliveries;
+        CREATE VIEW permitted_deliveries AS
         SELECT d.postId,d.botId FROM deliveries d
           JOIN accounts a ON a.id=d.authorizedBy
           JOIN bots b ON b.id=d.botId AND b.accountId IS NOT NULL
-        WHERE a.admin=1 OR EXISTS (SELECT 1 FROM member_destinations m
-          WHERE m.memberId=a.id AND m.botId=d.botId)`)
+          JOIN posts p ON p.id=d.postId
+          JOIN settings s ON s.id=1
+        WHERE (b.id IS NOT s.mainBotId OR p.highlighted=1)
+          AND (a.admin=1 OR EXISTS (SELECT 1 FROM member_destinations m
+            WHERE m.memberId=a.id AND m.botId=d.botId))`)
       // A one-post maintenance session must not implicitly recover another
       // interrupted job or cancel legacy routes that have not been reviewed.
       if (this.manualOnly && (db.prepare("SELECT 1 FROM posts WHERE state='sending'").get() ||
@@ -153,6 +165,39 @@ export class Pipeline {
 
   bots() { return this.destinations.list() }
 
+  mainDestination() {
+    return this.db.prepare(`SELECT b.id,b.revision,b.platform,b.target,b.threadId FROM settings s
+      JOIN bots b ON b.id=s.mainBotId AND b.accountId IS NOT NULL WHERE s.id=1`).get()
+  }
+
+  configureHighlights({mainBotId,previousMainBotId,revision},userId) {
+    if (!this.scope(userId).admin) fail(403,'Only the owner can change the main destination.')
+    if (this.busy || this.db.prepare("SELECT 1 FROM posts WHERE state='sending'").get()) {
+      fail(409,'Wait for delivery to finish before changing the main destination.')
+    }
+    if (previousMainBotId !== (this.mainDestination()?.id ?? null)) fail(409,'The main destination changed. Review it again.')
+    if (mainBotId !== null) {
+      const next = this.bots().find(b=>b.id===mainBotId)
+      if (!next || next.revision !== revision) fail(409,'This destination changed. Review it again.')
+      this.destinations.assertUniqueMain(next)
+    } else if (revision !== null) fail(400,'Choose a destination or turn off highlights-only delivery.')
+    this.atomic(()=>{
+      this.db.prepare('UPDATE settings SET mainBotId=? WHERE id=1').run(mainBotId)
+      // No retroactive additions. Remove only ineligible unsent copies using
+      // the same hold and pair handling as a revoked destination grant.
+      this.cancelRevoked()
+    })
+  }
+
+  checkHighlightRoute(scope,{mainBotId,mainRevision}) {
+    const main = this.mainDestination()
+    if (main && !scope.ids.has(main.id)) fail(403,'You do not have permission to change highlights.')
+    if (mainBotId !== (main?.id ?? null) || mainRevision !== (main?.revision ?? null)) {
+      fail(409,'The main destination changed. Review the post again.')
+    }
+    return main
+  }
+
   scope(userId) {
     const account = this.db.prepare('SELECT admin FROM accounts WHERE id=?').get(userId)
     if (!account) fail(401, 'Sign in to continue.')
@@ -179,7 +224,7 @@ export class Pipeline {
 
   // Never resume canceled work automatically on a future regrant. An already
   // dispatched provider request may finish, but each later send is checked again.
-  cancelRevoked(postId = null) {
+  cancelRevoked(postId = null, member = null) {
     const removed = this.db.prepare(`DELETE FROM deliveries
       WHERE ${postId === null ? '' : 'postId=? AND '}status IN ('pending','failed') AND NOT EXISTS (
         SELECT 1 FROM permitted_deliveries p WHERE p.postId=deliveries.postId AND p.botId=deliveries.botId
@@ -193,7 +238,7 @@ export class Pipeline {
         changed = true
       }
     }
-    if (changed && this.config().daily) this.reschedule()
+    if (changed && this.config().daily) this.reschedule({member})
   }
 
   settleIfEmpty(id) {
@@ -212,6 +257,7 @@ export class Pipeline {
   disconnect(id) {
     this.atomic(() => {
       this.destinations.disconnect(id)
+      this.db.prepare('UPDATE settings SET mainBotId=NULL WHERE mainBotId=?').run(id)
       this.cancelRevoked()
     })
   }
@@ -289,7 +335,7 @@ export class Pipeline {
   post(id) {
     const row = this.db.prepare('SELECT * FROM posts WHERE id=?').get(id)
     if (!row) fail(404, 'This post is no longer in the pipeline.')
-    return parseLinks(row)
+    return {...parseLinks(row),highlighted:!!row.highlighted}
   }
 
   // Non-secret summary for the activity log.
@@ -483,11 +529,14 @@ export class Pipeline {
     const allowWeb = source === 'portal'
     if (input.pairWith !== undefined && !allowWeb) fail(400, 'Use the pairing prompt on X.')
     const scope = this.scope(userId)
+    if (input.highlighted !== undefined && typeof input.highlighted !== 'boolean') fail(400,'Choose whether to highlight this post.')
+    if (input.highlighted && !allowWeb) fail(403,'Only the portal can mark highlights.')
+    const main = input.highlighted ? this.checkHighlightRoute(scope,input) : this.mainDestination()
     const post = preview(input,allowWeb)
     const id = randomUUID()
     const token = randomBytes(24).toString('base64url')
     const now = this.now()
-    const targets = input.targets === undefined ? [...scope.ids] : input.targets
+    const targets = input.targets === undefined ? [...scope.ids].filter(id=>input.highlighted || id!==main?.id) : input.targets
     this.validateTargets(targets,scope)
     this.atomic(() => {
       for (const other of this.matchingPosts(post.url)) {
@@ -495,10 +544,10 @@ export class Pipeline {
         if (this.activeAccess(scope,other,routes)) fail(409, 'This post is already in Relay.')
       }
       this.db.prepare(`INSERT INTO posts
-        (id,url,handle,authorName,text,avatarUrl,imageUrl,creator,createdAt,undoHash,undoUntil,links,state,manual)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'held',0)`)
+        (id,url,handle,authorName,text,avatarUrl,imageUrl,creator,createdAt,undoHash,undoUntil,links,state,manual,highlighted)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'held',0,?)`)
         .run(id, post.url, post.handle, post.authorName, post.text, post.avatarUrl, post.imageUrl, userId, now,
-          digest(token), now + 10_000, post.links?.join('\n') || null)
+          digest(token), now + 10_000, post.links?.join('\n') || null, input.highlighted ? 1 : 0)
       this.update(id, { targets, mode: input.hold || !targets.length ? 'hold' : 'auto' }, scope)
       if (input.pairWith !== undefined) this.#link(input.pairWith,id,scope,true)
     })
@@ -555,7 +604,9 @@ export class Pipeline {
   edit(id, body, userId) {
     const scope = this.scope(userId)
     this.atomic(() => {
-      if (body.unpair === true) {
+      if (body.highlighted !== undefined) {
+        this.setHighlight(id,body,scope)
+      } else if (body.unpair === true) {
         const {canManage} = this.requireAccess(id,scope)
         if (!canManage) fail(403, 'Access to the entire post is required.')
         const pair = this.visiblePair(id,scope)
@@ -578,6 +629,38 @@ export class Pipeline {
       // An old extension receipt cannot erase later portal decisions.
       this.db.prepare('UPDATE posts SET undoHash=NULL WHERE id=?').run(id)
     })
+  }
+
+  setHighlight(id,body,scope) {
+    if (typeof body.highlighted !== 'boolean' ||
+        Object.keys(body).some(key=>!['highlighted','mainBotId','mainRevision'].includes(key))) {
+      fail(400,'Change the highlight separately from scheduling and destination edits.')
+    }
+    const {post,visible,canManage} = this.requireAccess(id,scope)
+    if (!canManage) fail(403,'Access to the entire post is required.')
+    if (!['queued','held'].includes(post.state) || visible.some(d=>d.status!=='pending')) {
+      fail(409,'Only unsent scheduled or held posts can change highlights.')
+    }
+    const main = this.checkHighlightRoute(scope,body)
+    if (post.highlighted === body.highlighted) fail(409,'The highlight changed. Review the post again.')
+    this.db.prepare('UPDATE posts SET highlighted=? WHERE id=?').run(+body.highlighted,id)
+    if (!main) return
+    if (body.highlighted) {
+      this.checkAssignments(post,[main.id],scope)
+      this.db.prepare("INSERT INTO deliveries(postId,botId,status,authorizedBy) VALUES(?,?,'pending',?)")
+        .run(id,main.id,scope.id)
+    } else this.cancelRevoked(id,scope.admin ? null : scope)
+  }
+
+  checkAssignments(post,targets,scope) {
+    // Separate captures can coexist for disjoint destinations.
+    for (const other of this.matchingPosts(post.url)) {
+      if (other.id === post.id) continue
+      const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId=?').all(other.id)
+      if (this.activeAccess(scope,other,routes) && routes.some(d => targets.includes(d.botId))) {
+        fail(409, 'This post is already assigned to that destination.')
+      }
+    }
   }
 
   setDayChoice(ids,target) {
@@ -627,15 +710,10 @@ export class Pipeline {
     }
     if (targets !== undefined) {
       this.validateTargets(targets,scope)
-      // Separate captures can coexist for disjoint destinations. Match
-      // the creation check when deciding which assignments are still active.
-      for (const other of this.matchingPosts(post.url)) {
-        if (other.id === id) continue
-        const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId=?').all(other.id)
-        if (this.activeAccess(scope,other,routes) && routes.some(d => targets.includes(d.botId))) {
-          fail(409, 'This post is already assigned to that destination.')
-        }
+      if (!post.highlighted && targets.includes(this.mainDestination()?.id)) {
+        fail(400,'Mark this post as a highlight before selecting the main destination.')
       }
+      this.checkAssignments(post,targets,scope)
       // A target list replaces only visible, unsent selections. Retain the
       // original authorizer for unchanged legs and every confirmed receipt.
       const drop = this.db.prepare("DELETE FROM deliveries WHERE postId=? AND botId=? AND status!='sent'")

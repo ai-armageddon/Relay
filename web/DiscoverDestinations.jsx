@@ -52,7 +52,7 @@ export function DiscoverDestinations({id,added}) {
   const search = query.trim().toLowerCase()
   const visible = options.filter(o=>(o.name+' '+o.detail).toLowerCase().includes(search))
   const unavailable = options.some(o=>o.status && selected.includes(o.id))
-  const parent = !discord && data.bots.some(b=>b.platform==='telegram' && b.target===source.target && b.threadId==null)
+  const parent = !discord && data.bots.find(b=>b.platform==='telegram' && b.target===source.target && b.threadId==null)
   const count = selected.length
   async function save() {
     if (!count || unavailable || busy || !result) return
@@ -106,7 +106,8 @@ export function DiscoverDestinations({id,added}) {
         {unavailable && <p className="error" role="alert">A selected destination is already connected. Scan again to refresh the list.</p>}
         {!!count && <div className="discovery-summary">
           <small>New posts include these {kind}s by default. Queued posts and team access stay unchanged.</small>
-          {parent && <small>The main chat is also connected. Select just the topics on a post to avoid sending an extra copy.</small>}
+          {parent && <small>{parent.id===data.mainBotId ? 'The main chat is reserved for highlights. Check its selection on highlighted posts.' :
+            'The main chat is also connected. Select just the topics on a post to avoid sending an extra copy.'}</small>}
         </div>}
       </> : null}
       <footer className="form-footer">

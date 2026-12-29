@@ -4,7 +4,19 @@
 
 Open **Settings → Destinations** as the owner. **Connect bot** adds a Discord or Telegram bot with its first destination. Repeat for a different bot account. Within an existing account, use **Add channel** for another Discord channel or **Add chat** for another Telegram chat or forum topic. Relay uses the saved connection without showing the token. Each channel, chat and topic gets a separate destination ID and independent [member permissions](access.md).
 
-Each queued post has its own destination buttons. Selected buttons are colored. Choose only the destinations that should receive this post. A new capture starts with all of the submitting account’s permitted destinations. Adding a connection later leaves existing posts untouched. If both a forum's parent and its topic are selected, that requests two deliveries. Deselect the parent for topic-only posting.
+Each queued post has its own destination buttons. Selected buttons are colored. Choose only the destinations that should receive this post. A new capture starts with the submitting account’s permitted destinations except the main destination. Adding a connection later leaves existing posts untouched. If both a forum's parent and its topic are selected, that requests two deliveries. Deselect the parent for topic-only posting.
+
+## Highlights
+
+The owner can reserve one connected channel, chat or topic per workspace for highlighted posts. In **Settings → Destinations → Main destination**, choose the destination, review the affected posts and select **Save main destination**. This setting starts off. A name such as **General** has no special effect on its own.
+
+- Check **Highlight** in **Add post** or use the star on a scheduled or held card before delivery starts. This selects the main destination and keeps other choices intact. You can deselect the main destination while keeping the star. With no main destination configured, the star only marks the post in Relay.
+- Clear the star to remove the main destination from that post. Removing the last destination puts the post on hold. Marking a held post keeps it on hold until you schedule it.
+- X and Telegram inbox captures start without a highlight. If the main destination is your only destination, the capture stays on hold. Mark it in the portal and schedule it when ready.
+
+**Changing the main destination** removes pending and failed deliveries there for ordinary posts. Undelivered posts left without a destination go on hold. Sent copies stay in place. Existing highlights keep their chosen destinations. Relay does not redirect ordinary posts to a fallback channel.
+
+**To turn the rule off**, select **No main destination** and save. The former main destination becomes eligible by default for new posts. Re-select any removed destinations on existing posts and review held posts before scheduling. Editing a saved destination keeps its main designation at the new location. Disconnecting it clears the designation.
 
 ## Find more destinations
 
@@ -17,11 +29,11 @@ Telegram does not provide a full topic directory to bots. If a topic is missing,
 
 Check the destinations you want, then choose **Add** with the selected count. A scan alone adds nothing. Relay uses the saved bot and keeps the results available for five minutes. It saves the selection together, so a conflict leaves all the selected destinations unchanged. A failed scan leaves your original connection intact.
 
-Each new destination has its own edit and disconnect buttons, post selection and **Team** permissions. New owner posts include all connected destinations by default. Existing posts and member grants stay unchanged.
+Each new destination has its own edit and disconnect buttons, post selection and **Team** permissions. Adding destinations leaves existing posts and member grants unchanged.
 
 ## Telegram forum topics
 
-For a new route on an existing bot, choose **Settings → Destinations → Add chat** under that account. For a new bot, use **Connect bot → Telegram**. Choose one method.
+For a new route on an existing bot, choose **Settings → Destinations → Add chat** under that account. For a new bot, use **Connect bot → Telegram**. Choose one method. The parent chat and **General** (topic ID 1) reach the same audience. Keep just one of these connections if you reserve it for highlights.
 
 | Method | Group or channel | Topic ID |
 | --- | --- | --- |

@@ -120,10 +120,28 @@ export class Destinations {
     }
   }
 
+  // Telegram's General topic (1) and the parent chat address the same
+  // audience. Do not permit a second, unrestricted route around a main.
+  assertUniqueMain({id,platform,target,threadId}) {
+    if (platform !== 'telegram' || (threadId != null && threadId !== 1)) return
+    if (this.list().some(b=>b.id!==id && b.platform===platform && b.target===target &&
+        (b.threadId==null || b.threadId===1))) {
+      fail(409,'General and the main chat reach the same destination. Keep just one before making it the main destination.')
+    }
+  }
+
   assertFree(platform,info,exceptId = null) {
     const match = this.db.prepare(`SELECT id FROM bots WHERE accountId IS NOT NULL AND
       platform=? AND target=? AND threadId IS ?`).get(platform,info.target,info.threadId ?? null)
     if (match && match.id !== exceptId) fail(409,'This destination is already connected.')
+    const main = this.queue.mainDestination()
+    if (main?.platform==='telegram' && platform==='telegram') {
+      if (main.id===exceptId) this.assertUniqueMain({id:exceptId,platform,...info})
+      else if (main.target===info.target && (main.threadId==null || main.threadId===1) &&
+               (info.threadId==null || info.threadId===1)) {
+        fail(409,'General is already protected by the main destination.')
+      }
+    }
   }
 
   async connect(body) {

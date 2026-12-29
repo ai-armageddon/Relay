@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { MotionLayout } from './MotionLayout'
 import { canPair } from './PairPosts'
 import { DailyTimeline, DayCounts, dayKey, useDayMove } from './Daily'
-import { Sun, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, ChevronsLeft, ChevronsRight, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
+import { Sun, Star, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, ChevronsLeft, ChevronsRight, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
 import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
 
 function deliveryBlock(data) {
@@ -88,6 +88,29 @@ function holdMessage(post) {
   return post.pairPosition ? 'Posts unpaired. This post moved to On hold.' : 'Post moved to On hold'
 }
 
+function HighlightButton({post}) {
+  const {data,busy,edit} = usePortal()
+  const marked = !!post.highlighted
+  const editable = data.canHighlight !== false && post.canManage && ['queued','held'].includes(post.state) &&
+    post.deliveries.every(d=>d.status==='pending')
+  if (!editable && !marked) return null
+  const main = data.bots.find(b=>b.id===data.mainBotId)
+  const name = main && brand(main.platform)+' · '+destinationLabel(main,data.bots)
+  const removing = marked && post.deliveries.some(d=>d.botId===main?.id)
+  const hold = removing && post.state==='queued' && post.deliveries.length===1
+  const description = !editable ? 'Highlighted' : removing ? 'Remove highlight and remove '+name+(hold ? '. This post will go on hold.' : '')
+    : marked ? 'Remove highlight' : main ? 'Highlight and select '+name : 'Highlight this post in Relay'
+  const label = <><Star size={15} fill={marked ? 'currentColor' : 'none'} aria-hidden="true"/><span>{marked ? 'Highlighted' : 'Highlight'}</span></>
+  if (!editable) return <span className="post-highlight marked" title={description}>{label}</span>
+  function toggle() {
+    const message = hold ? 'Highlight removed. Post moved to On hold.' : removing ? 'Highlight removed. Deselected '+name
+      : marked ? 'Highlight removed' : main ? 'Highlighted. Selected '+name : 'Post highlighted'
+    edit(post,{highlighted:!marked,mainBotId:main?.id ?? null,mainRevision:main?.revision ?? null},message)
+  }
+  return <button type="button" className={'post-highlight'+(marked ? ' marked' : '')} title={description}
+    aria-label={marked ? 'Remove highlight' : 'Highlight post'} aria-pressed={marked} disabled={busy} onClick={toggle}>{label}</button>
+}
+
 function PostCard({ post, drag, setDrag }) {
   const { show, edit, data } = usePortal()
   const active = selected(post)
@@ -120,12 +143,15 @@ function PostCard({ post, drag, setDrag }) {
     setDrag(post)
   }
 
-  return <article className={['card',held && 'held',failed && 'failed',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
+  return <article className={['card',held && 'held',failed && 'failed',post.highlighted && 'highlighted',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
     draggable={movable} onDragStart={start} onDragEnd={() => setDrag(null)}>
     {movable && <span className="grip" title={held ? 'Drag to Scheduled' : 'Drag to On hold'}><GripVertical size={18}/></span>}
     <div className="card-content">
       <div className="card-head">
-        <Author post={post} onPreview={preview}/>
+        <div className="row post-byline">
+          <Author post={post} onPreview={preview}/>
+          <HighlightButton post={post}/>
+        </div>
         {!sending && <Menu label="Post options" trigger={<Ellipsis size={20}/>}>
           <button onClick={preview}><Eye/>View preview</button>
           {!isSample(post) && <a href={post.url} target="_blank" rel="noreferrer"><ArrowUpRight/>{openLabel(post)}</a>}
@@ -152,7 +178,7 @@ function PostCard({ post, drag, setDrag }) {
         {post.pairPosition && <span className="pair-order" title="Paired posts go out back-to-back in this order.">
           <Link2 size={14} aria-hidden="true"/>Paired · {post.pairPosition} of 2
         </span>}
-        <Targets active={active} deliveries={post.deliveries} compact={held} onToggle={sending || failed ? null : toggle}/>
+        <Targets active={active} highlighted={post.highlighted} deliveries={post.deliveries} compact={held} onToggle={sending || failed ? null : toggle}/>
         {post.state === 'queued' && managed && <SendNowButton post={post}/>}
       </div>
     </div>

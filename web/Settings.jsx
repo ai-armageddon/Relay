@@ -6,6 +6,7 @@ import { ScheduleSettings, windowLabel } from './Daily'
 import { SendNowDialog } from './Board'
 import { PairPostsDialog } from './PairPosts'
 import { DiscoverDestinations } from './DiscoverDestinations'
+import { HighlightChoice, HighlightSettings, MainDestinationDialog } from './HighlightSettings'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
 
@@ -27,7 +28,8 @@ function BotAccounts() {
         ? 'This is the last destination for '+heading+'. Relay will also disconnect this bot account.'
         : 'This removes only this destination from '+heading+'. Other destinations will stay connected.'
       show('confirm',{title:'Disconnect '+bot.group+'?',
-        message:effect+' Pending deliveries here will be canceled. Posts with no remaining destinations move to On hold.',
+        message:effect+(bot.id===data.mainBotId ? ' This clears the main destination for highlights.' : '')+
+          ' Pending deliveries here will be canceled. Posts with no remaining destinations move to On hold.',
         path:'/bots/'+bot.id,label:'Disconnect'})
     }
     return <div className="bot-account" key={id} role="group" aria-label={heading}>
@@ -77,9 +79,10 @@ export function Settings() {
       <p>{admin ? 'Connect a bot or add channels, chats and forum topics to a saved bot. New posts default to all your destinations. Assign member access under Team.'
         : data.bots.length ? 'New posts use your assigned destinations by default. You can change your choices on each post.'
         : 'No destinations assigned. You can save posts on hold and ask the administrator for access.'}</p>
+      {admin && <HighlightSettings/>}
       {admin ? <BotAccounts/> : data.bots.map(bot => <div className="setting-item" key={bot.id}>
         <div className={'logo '+bot.platform}><BrandIcon platform={bot.platform} size={21}/></div>
-        <div><b>{brand(bot.platform)} · {bot.group}</b></div>
+        <div><b>{brand(bot.platform)} · {bot.group}</b>{bot.id===data.mainBotId && <small>Main destination · Highlights only</small>}</div>
       </div>)}
     </section>
     {admin && data.telegramInbox && <TelegramInbox inbox={data.telegramInbox}/>}
@@ -143,6 +146,7 @@ const actionLabels = {
   'account.login':'Signed in','account.logout':'Signed out','key.issued':'Created or replaced an extension key','key.revoked':'Revoked an extension key',
   'post.added':'Added a post','post.updated':'Updated a post','post.removed':'Removed a post','post.undone':'Undid a capture',
   'post.paired':'Paired two posts','post.unpaired':'Unpaired two posts',
+  'highlights.updated':'Changed the main destination','post.highlighted':'Marked a post as a highlight','post.unhighlighted':'Removed a highlight',
   'post.sent':'Sent a post now','post.send-unconfirmed':'Requested immediate delivery (not fully confirmed)',
   'message.deleted':'Deleted a bot message','message.delete-unconfirmed':'Message deletion was not confirmed',
   'member.added':'Added a login','member.access-updated':'Changed destination access','member.removed':'Removed a member',
@@ -229,10 +233,12 @@ function MemberAccess({member,invite=false}) {
           {data.bots.map(bot => <label key={bot.id} className={'access-option '+bot.platform}>
             <input type="checkbox" checked={selectedIds.includes(bot.id)} onChange={() => setSelectedIds(ids=>flip(ids,bot.id))}/>
             <BrandIcon platform={bot.platform} size={18}/>
-            <span>{brand(bot.platform)} · {bot.group}<small>{bot.name} · {bot.target}</small></span>
+            <span>{brand(bot.platform)} · {bot.group}<small>{bot.name} · {bot.target}{bot.id===data.mainBotId && ' · Highlights only'}</small></span>
           </label>)}
         </div> : <small>Connect a bot under Destinations to grant access later.</small>}
-        <small>{botIds.length ? 'This member can see and use the selected destinations. Their extension sends to all selected destinations by default.' : 'With no destinations, this member can only save posts on hold.'}</small>
+        <small>{!botIds.length ? 'With no destinations, this member can only save posts on hold.'
+          : botIds.includes(data.mainBotId) ? 'Chrome captures skip the main destination. Members can mark eligible posts as highlights in Relay.'
+          : 'This member can see and use the selected destinations. Chrome captures use them by default.'}</small>
       </fieldset>
       {stale ? <p role="alert" className="error">This login or its access changed. Close this dialog and review the current settings.</p>
         : revoking && <p role="status" className="access-warning">Removing access cancels this member’s pending deliveries to the unchecked destinations. Messages already sent or in progress cannot be recalled.</p>}
@@ -312,9 +318,18 @@ function Schedule({ post }) {
   const [mode,setMode] = useState(post.manual || post.state === 'queued' ? 'manual':'auto')
   const [time,setTime] = useState(localInput(post.scheduledAt || Date.now()+3600000))
   const [ids,setIds] = useState(() => selected(post))
-  const active = ids.filter(id => data.bots.some(bot => bot.id === id))
+  const main = data.bots.find(b=>b.id===data.mainBotId)
+  const [original] = useState({highlighted:post.highlighted,mainBotId:data.mainBotId,revision:main?.revision})
+  const stale = post.highlighted!==original.highlighted || data.mainBotId!==original.mainBotId ||
+    main?.revision!==original.revision
+  const active = ids.filter(id => data.bots.some(bot => bot.id === id) && (id!==data.mainBotId || post.highlighted))
+  function save(event) {
+    event.preventDefault()
+    if (stale || !active.length) return
+    submit('/posts/'+post.id,'PATCH',{mode,targets:active,scheduledAt:new Date(time).getTime()},'Post scheduled')
+  }
   return <Dialog title={post.state === 'failed' ? 'Retry delivery' : 'Schedule post'}>
-    <form onSubmit={e => {e.preventDefault(); submit('/posts/'+post.id,'PATCH',{mode,targets:active,scheduledAt:new Date(time).getTime()},'Post scheduled')}}>
+    <form onSubmit={save}>
       {post.pairPosition && <p><b>Changing this schedule unpairs the posts.</b> The other post stays on the automatic schedule.</p>}
       <div className="choice">
         <button type="button" aria-pressed={mode==='auto'} onClick={() => setMode('auto')}>Automatic</button>
@@ -324,10 +339,12 @@ function Schedule({ post }) {
         : data.daily ? <p>Spread across the remaining daily window. {windowLabel(data.daily)}</p>
         : <p>Use the next open slot with a {interval(data.buffer)} buffer.</p>}
       {data.bots.length ? <fieldset><legend>Destinations</legend>
-        <Targets active={active} deliveries={post.deliveries} onToggle={id => setIds(flip(active,id))}/>
+        <Targets active={active} highlighted={post.highlighted} deliveries={post.deliveries} onToggle={id => setIds(flip(active,id))}/>
+        {data.mainBotId && !post.highlighted && <small>Only highlights can go to the main destination.</small>}
         {!active.length && <small>Select a destination to schedule this post.</small>}
       </fieldset> : <NoDestinations/>}
-      <Footer label="Schedule" disabled={!active.length}/>
+      {stale && <p role="alert" className="error">Highlight settings changed. Close this dialog and review the post again.</p>}
+      <Footer label="Schedule" disabled={stale || !active.length}/>
     </form>
   </Dialog>
 }
@@ -336,11 +353,21 @@ const linkLines = value => value.split(/\r\n?|\n/).map(line=>line.trim()).filter
 
 function Add() {
   const { data, submit, clearError } = usePortal()
-  const [ids,setIds] = useState(() => data.bots.map(b=>b.id))
-  const active = ids.filter(id => data.bots.some(bot => bot.id === id))
-  const [hold,setHold] = useState(!active.length)
+  const main = data.bots.find(b=>b.id===data.mainBotId)
+  const [highlight,setHighlight] = useState(null)
+  const [ids,setIds] = useState(() => data.bots.filter(b=>b.id!==data.mainBotId).map(b=>b.id))
+  const active = ids.filter(id => data.bots.some(bot => bot.id === id) && (id!==data.mainBotId || highlight))
+  const stale = highlight && (data.canHighlight===false || highlight.mainBotId !== (data.mainBotId ?? null) ||
+    highlight.mainRevision !== (main?.revision ?? null))
+  const [hold,setHold] = useState(false)
   const [input,setInput] = useState('')
   const linksField = useRef(null)
+  function mark(checked) {
+    clearError()
+    setHighlight(checked ? {highlighted:true,mainBotId:main?.id ?? null,mainRevision:main?.revision ?? null} : null)
+    const others = ids.filter(id=>id!==data.mainBotId && id!==highlight?.mainBotId)
+    setIds(checked && main ? [...others,main.id] : others)
+  }
   const previous = !hold && active.length > 0 && data.pairCandidate && data.posts.find(post=>
     post.id===data.pairCandidate && post.state==='queued' && !post.manual && !post.pairPosition &&
     post.deliveries.length===active.length && post.deliveries.every(d=>d.status==='pending' && active.includes(d.botId)))
@@ -358,6 +385,7 @@ function Add() {
   }
   function save(event) {
     event.preventDefault()
+    if (stale) return
     const [url,...links] = linkLines(input)
     if (!url || [url,...links].some(value=>!/^https?:\/\/\S+$/i.test(value))) {
       linksField.current.setCustomValidity('Enter one complete HTTP or HTTPS link per line.')
@@ -366,7 +394,7 @@ function Add() {
     }
     const fields = event.currentTarget.elements
     const pairWith = previous && fields.pairWith?.checked ? previous.id : undefined
-    submit('/posts','POST',{url, ...(links.length ? {links} : {}), text:fields.text.value, targets:active, hold, pairWith},
+    submit('/posts','POST',{url, ...(links.length ? {links} : {}), text:fields.text.value, targets:active, hold:hold || !active.length, pairWith,...highlight},
       pairWith ? 'Posts paired' : hold || !active.length ? 'Post added to On hold' : 'Post scheduled')
   }
   return <Dialog title="Add post">
@@ -379,7 +407,9 @@ function Add() {
         <small id="link-help">One HTTP or HTTPS link per line, main link first. Relay sends all links in one message, up to 2,000 characters.</small>
       </div>
       <label>Preview note (optional)<textarea name="text" rows="2" maxLength="26000" placeholder="Visible in Relay only"/></label>
-      {data.bots.length ? <fieldset><legend>Destinations</legend><Targets active={active} onToggle={id => setIds(flip(active,id))}/></fieldset> : <NoDestinations/>}
+      {stale ? <p className="error" role="alert">The main destination changed. <button type="button" className="small-link" onClick={()=>mark(false)}>Clear highlight and review</button></p>
+        : <HighlightChoice checked={!!highlight} onChange={mark}/>}
+      {data.bots.length ? <fieldset><legend>Destinations</legend><Targets active={active} highlighted={!!highlight && !stale} onToggle={id => setIds(flip(active,id))}/></fieldset> : <NoDestinations/>}
       <label className="row check"><input type="checkbox" disabled={!active.length} checked={hold || !active.length} onChange={e=>setHold(e.target.checked)}/>Keep on hold</label>
       {/* A new candidate must never inherit the previous checkbox selection. */}
       {previous && <div className="pair-choice" key={previous.id}>
@@ -388,7 +418,7 @@ function Add() {
           {previous.handle ? '@'+previous.handle : previous.authorName || previous.url}<ArrowUpRight size={13} aria-hidden="true"/>
         </a></small>
       </div>}
-      <Footer label="Add post"/>
+      <Footer label="Add post" disabled={!!stale}/>
     </form>
   </Dialog>
 }
@@ -836,6 +866,7 @@ export function Modals() {
   switch (modal.type) {
     case 'key': return <KeyDialog/>
     case 'add': return <Add/>
+    case 'mainDestination': return data.user.admin && <MainDestinationDialog/>
     case 'bot': return data.user.admin && <Bot accountId={modal.accountId} initialTarget={modal.initialTarget}/>
     case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>
     case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>

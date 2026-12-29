@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { Check, X, ChevronDown, ArrowUpRight, Eye, Link2 } from 'lucide-react'
+import { Check, X, ChevronDown, ArrowUpRight, Eye, Link2, Star } from 'lucide-react'
 
 export const Portal = createContext(null)
 export const usePortal = () => useContext(Portal)
@@ -45,7 +45,7 @@ export function destinationLabel(bot, bots) {
   return bot.group+' · '+bot.id.slice(0,6)
 }
 
-export function Targets({ active, onToggle, deliveries=[], compact=false }) {
+export function Targets({ active, onToggle, deliveries=[], compact=false, highlighted=false }) {
   const { data, busy } = usePortal()
   if (!data.bots.length) return data.user.admin ? <a href="#settings" className="small-link">Connect a bot</a> : null
   return <div className={'targets'+(compact ? ' compact':'')}>
@@ -53,11 +53,14 @@ export function Targets({ active, onToggle, deliveries=[], compact=false }) {
       const done = deliveries.some(d => d.botId === bot.id && d.status === 'sent')
       const on = active.includes(bot.id) || done
       const label = destinationLabel(bot,data.bots)
-      const title = brand(bot.platform) + ' · ' + label
-      const multiple = data.bots.filter(b => b.platform === bot.platform).length > 1 || / · Topic \d+$/.test(bot.group)
-      return <button key={bot.id} type="button" className={'target '+bot.platform+(multiple ? ' named':'')} aria-label={title} aria-pressed={on}
-        title={done ? title + ' (sent)' : title} disabled={!onToggle || done || busy} onClick={() => onToggle(bot.id)}>
-        <BrandIcon platform={bot.platform}/><span>{multiple ? label : brand(bot.platform)}</span>{done && <Check size={12}/>}
+      const main = bot.id === data.mainBotId
+      const locked = main && !highlighted
+      const title = brand(bot.platform) + ' · ' + label + (main ? ' · Main destination · Highlights only' : '')
+      const multiple = main || data.bots.filter(b => b.platform === bot.platform).length > 1 || / · Topic \d+$/.test(bot.group)
+      return <button key={bot.id} type="button" className={'target '+bot.platform+(multiple ? ' named':'')+(main ? ' main-target':'')} aria-label={title} aria-pressed={on}
+        title={done ? title + ' (sent)' : title} disabled={!onToggle || locked || done || busy} onClick={() => onToggle(bot.id)}>
+        <BrandIcon platform={bot.platform}/><span>{multiple ? label : brand(bot.platform)}</span>
+        {main && <Star size={13} fill="currentColor" aria-hidden="true"/>}{done && <Check size={12}/>}
       </button>
     })}
   </div>

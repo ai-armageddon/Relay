@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { parseLinks } from './links.js'
 
 const pageSize = 25
-const fields = 'id,url,links,handle,authorName,text,imageUrl,avatarUrl,state,creator,scheduledAt,manual,completedAt,createdAt'
+const fields = 'id,url,links,handle,authorName,text,imageUrl,avatarUrl,state,creator,scheduledAt,manual,completedAt,createdAt,highlighted'
 
 function invalid(message) {
   throw Object.assign(new Error(message), {status:400})
@@ -113,7 +113,7 @@ export class PostReader {
         }
         return delivery
       })
-      yield {...parseLinks(view), manual:!!view.manual, deliveries, canManage}
+      yield {...parseLinks(view), manual:!!view.manual, highlighted:!!view.highlighted, deliveries, canManage}
     }
   }
 

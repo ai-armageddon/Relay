@@ -1,0 +1,13 @@
+.main-setting { flex-wrap:wrap }
+.main-setting > div { flex:1 1 190px; min-width:0; overflow-wrap:anywhere }
+.main-setting > svg, .highlight-choice svg { color:#a86108 }
+.main-setting .button { margin-left:auto }
+.main-none { --edge:#d4d5d8; --bg:#f7f7f6 }
+.main-choice .access-option:focus-within { outline:2px solid #fca489; outline-offset:-2px }
+.main-impact { display:grid; gap:9px }
+.main-choice .form-footer { flex-wrap:wrap }
+.highlight-choice small { margin:4px 0 0 25px; overflow-wrap:anywhere }
+@media(max-width:560px) {
+  .settings .main-setting > div { flex-basis:calc(100% - 30px); max-width:calc(100% - 30px) }
+  .main-setting .button { margin-left:27px }
+}

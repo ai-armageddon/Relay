@@ -12,7 +12,8 @@ For a Discord-only member, check the intended Discord channel and leave all othe
 
 | Action | Member behavior |
 | --- | --- |
-| Save from X or the portal | Defaults to the member’s currently assigned destinations. With none, the post stays on hold. A supplied selection may include only authorized IDs. A manual post can include multiple web links in one message. |
+| Save from X or the portal | New posts start with assigned destinations except the main destination. With no eligible destination, the post stays on hold. A supplied selection may include only authorized IDs. A manual post can include multiple web links in one message. |
+| Mark or remove a [highlight](routing.md#highlights) | Only the owner can configure the main destination. In the portal, members can change highlights when they can manage the entire post and have access to the main destination if configured. Extension keys cannot mark highlights. |
 | Pair consecutive posts | Both posts must be your own, captured within five minutes of each other and still on automatic scheduling with identical pending destinations under your control. The pair occupies one time slot. Each post keeps its own delivery permissions. |
 | Link existing posts in the portal | Members can link two unpaired posts when they control all destinations on both cards. The person confirming the schedule authorizes both sets of pending deliveries. Members can move the pair between days only if they created both posts and still control all their destinations. |
 | Delete a sent bot message | Only the owner can do this in History. Members see the deletion status for their own destinations. Extension keys cannot delete sent messages. |

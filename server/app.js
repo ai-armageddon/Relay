@@ -122,11 +122,12 @@ export async function createApp(db, options) {
       return {}
     }
     if (method === 'POST' && user && path === '/api/posts') {
-      const { url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith } = body
-      const result = queue.add({ url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith },
+      const { url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith, highlighted, mainBotId, mainRevision } = body
+      const result = queue.add({ url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith, highlighted, mainBotId, mainRevision },
         user.id, isKey ? 'extension' : 'portal')
       const detail = postDetail(result.post.id)
       record('post.added',detail)
+      if (highlighted) record('post.highlighted',detail)
       if (pairWith) record('post.paired',{...detail,firstId:pairWith})
       return result
     }
@@ -145,15 +146,18 @@ export async function createApp(db, options) {
         return {...info,historyOnly:true,bots:[...scope.ids].map(id=>({id})),...queue.reader.board(scope,true)}
       }
       const bots = queue.bots().filter(bot => scope.ids.has(bot.id))
+      const main = queue.mainDestination()
+      const canHighlight = !main || scope.ids.has(main.id)
+      const mainBotId = canHighlight ? main?.id ?? null : null
       const {buffer,paused,daily,deliveryEnabled,manualOnly} = queue.config()
-      return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, hasKey: accounts.hasKey(user.id),
+      return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, mainBotId, canHighlight, hasKey: accounts.hasKey(user.id),
         // Workspace-wide, like the daily limit it is measured against.
         ...(user.admin && daily && {sentToday:queue.sentToday()}),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
         ...(user.admin && {invites:accounts.listInvites(),resets:accounts.listResets(),activity:accounts.activity(),
           ...(!demo && {telegramInbox:inbox.view()})}),
         ...queue.reader.board(scope), pairCandidate:queue.pairCandidate(scope,{allowWeb:true})?.id,
-        bots: user.admin ? bots : bots.map(({id,platform,group}) => ({id,platform,group})) }
+        bots: user.admin ? bots : bots.map(({id,platform,group,revision}) => ({id,platform,group,...(id===mainBotId && {revision})})) }
     }
     if (method === 'POST' && ['/api/setup','/api/login','/api/invites/redeem','/api/password-reset/redeem'].includes(path)) {
       const ip = throttle(req)
@@ -224,6 +228,9 @@ export async function createApp(db, options) {
     } else if (path === '/api/key' && method === 'DELETE') {
       accounts.revokeKey(user.id)
       record('key.revoked')
+    } else if (path === '/api/settings/highlights' && method === 'PATCH') {
+      queue.configureHighlights(body,user.id)
+      record('highlights.updated',{botId:body.mainBotId,previousMainBotId:body.previousMainBotId})
     } else if (path === '/api/settings' && method === 'PATCH') {
       if (!user.admin) fail(403, 'Only the owner can change pipeline settings.')
       queue.settings(body)
@@ -237,7 +244,9 @@ export async function createApp(db, options) {
         record('post.removed',detail)
       } else {
         queue.edit(id,body,user.id)
-        record(body.unpair === true ? 'post.unpaired' : 'post.updated',{...postDetail(id),mode:body.mode,...(body.day !== undefined && {day:body.day})})
+        const action = body.highlighted !== undefined ? (body.highlighted ? 'post.highlighted' : 'post.unhighlighted')
+          : body.unpair === true ? 'post.unpaired' : 'post.updated'
+        record(action,{...postDetail(id),mode:body.mode,...(body.day !== undefined && {day:body.day})})
         // The new time tells the portal whether the post actually changed day.
         if (body.day !== undefined) return {scheduledAt:queue.post(id).scheduledAt}
       }
