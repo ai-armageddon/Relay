@@ -1,8 +1,9 @@
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { BotError, checkBot, deleteMessage, sendPost } from './bots.js'
 import { Accounts } from './accounts.js'
-import { dateStart, localDate, parseDaily, shiftDate, spreadTimes } from './daily.js'
+import { localDate, parseDaily, scheduleEnd, shiftDate, spreadTimes } from './daily.js'
 import { Destinations } from './destinations.js'
+import { ChannelLimits } from './channels.js'
 import { PostReader } from './history.js'
 import { preview, xStatus, parseLinks } from './links.js'
 
@@ -82,6 +83,7 @@ export class Pipeline {
       }
       this.destinations.migrate()
       this.reader = new PostReader(this)
+      this.channels = new ChannelLimits(this)
       // Legacy rows only identify the original submitter. No implicit grants.
       if (!db.prepare("PRAGMA table_info(deliveries)").all().some(column => column.name === 'authorizedBy')) {
         db.exec(`ALTER TABLE deliveries ADD COLUMN authorizedBy TEXT;
@@ -148,6 +150,7 @@ export class Pipeline {
   settings({ buffer, paused, daily }) {
     const current = this.config()
     const window = daily === undefined ? current.daily : parseDaily(daily)
+    if (this.busy && window?.timeZone!==current.daily?.timeZone) fail(409,'Wait for the current delivery to finish.')
     if (buffer === undefined) buffer = current.buffer
     if (paused === undefined) paused = current.paused
     if (typeof paused !== 'boolean' || !Number.isInteger(buffer) || buffer < 1 || buffer > 10080) {
@@ -155,6 +158,7 @@ export class Pipeline {
     }
     this.atomic(() => {
       this.db.prepare('UPDATE settings SET buffer=?,paused=?,daily=?').run(buffer, +paused, window && JSON.stringify(window))
+      if (window) this.db.prepare('UPDATE settings SET limitTimeZone=? WHERE id=1').run(window.timeZone)
       const changed = JSON.stringify(window) !== JSON.stringify(current.daily)
       const missed = current.paused && !paused && this.db.prepare(
         "SELECT 1 FROM posts WHERE state='queued' AND manual=0 AND scheduledAt<? LIMIT 1"
@@ -186,6 +190,7 @@ export class Pipeline {
       // No retroactive additions. Remove only ineligible unsent copies using
       // the same hold and pair handling as a revoked destination grant.
       this.cancelRevoked()
+      if (this.channels.active()) this.reschedule()
     })
   }
 
@@ -238,15 +243,19 @@ export class Pipeline {
         changed = true
       }
     }
-    if (changed && this.config().daily) this.reschedule({member})
+    if (changed && (this.config().daily || this.channels.active())) this.reschedule({member})
   }
 
   settleIfEmpty(id) {
-    const remaining = this.db.prepare('SELECT status FROM deliveries WHERE postId=?').all(id)
+    const remaining = this.db.prepare('SELECT status,sentAt,historyAt FROM deliveries WHERE postId=?').all(id)
     if (remaining.some(d => d.status !== 'sent')) return false
     const sent = remaining.length > 0
-    this.db.prepare('UPDATE posts SET state=?,scheduledAt=NULL,manual=0,completedAt=? WHERE id=?')
-      .run(sent ? 'sent' : 'held', sent ? this.now() : null, id)
+    // Retiring a failed leg must not date an old delivery to the upgrade
+    // or grant change. Pre-receipt workspaces only have the attempt date.
+    const legacy=sent && remaining.every(d=>d.sentAt==null && d.historyAt!=null)
+    const completedAt=legacy ? Math.max(...remaining.map(d=>d.historyAt)) : sent ? this.now() : null
+    this.db.prepare('UPDATE posts SET state=?,scheduledAt=NULL,manual=0,completedAt=?,rolloverAt=NULL WHERE id=?')
+      .run(sent ? 'sent' : 'held', completedAt, id)
     return true
   }
 
@@ -266,33 +275,36 @@ export class Pipeline {
   sentToday() {
     const {daily} = this.config()
     if (!daily) return null
-    const today = localDate(daily.timeZone, this.now())
-    return this.db.prepare("SELECT count(*) AS total FROM posts WHERE state='sent' AND completedAt>=? AND completedAt<?")
-      .get(dateStart(daily.timeZone, today), dateStart(daily.timeZone, shiftDate(today, 1))).total
+    return this.channels.postTimes(daily.timeZone).length
   }
 
   // Fixed times take priority. Fit automatic items into the gaps, preserving their order.
   reschedule({member, sentTo, resetBuffer = false, newPair, unpairedSecond = null} = {}) {
     const config = this.config()
     const { buffer, lastRun, daily } = config
+    const capacity = this.channels.calendar()
     const gap = buffer * minute
     // A pair occupies one slot, after both undo windows. A follower whose
     // first post is in flight also stays out of unrelated reflows.
-    const queue = this.db.prepare(`SELECT p.id,p.creator,p.manual,p.scheduledAt,pair.secondId,f.creator AS secondCreator,day.notBefore,
+    const queue = this.db.prepare(`SELECT p.id,p.creator,p.manual,p.scheduledAt,p.rolloverAt,pair.secondId,
+        f.creator AS secondCreator,f.rolloverAt AS secondOrder,day.notBefore,
         CASE WHEN f.id IS NULL THEN p.undoUntil ELSE max(p.undoUntil,f.undoUntil) END AS undoUntil
       FROM posts p LEFT JOIN post_pairs pair ON pair.firstId=p.id LEFT JOIN posts f ON f.id=pair.secondId
         LEFT JOIN post_days day ON day.postId=p.id
       WHERE p.state='queued' AND NOT EXISTS (SELECT 1 FROM post_pairs WHERE secondId=p.id)
-      ORDER BY p.scheduledAt IS NULL,p.scheduledAt,p.id=?,p.rowid`).all(unpairedSecond)
+      ORDER BY coalesce(p.rolloverAt,p.scheduledAt) IS NULL,coalesce(p.rolloverAt,p.scheduledAt),p.id=?,p.rowid`).all(unpairedSecond)
     // Only the owner's changes may move other people's posts. A member
     // can redistribute their own fully managed automatic posts in daily mode.
     const fixed = []
     const auto = []
-    const routes = this.db.prepare('SELECT botId FROM deliveries WHERE postId IN (?,?)')
+    const reservations = []
+    const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId IN (?,?)')
+    const remember = this.db.prepare('UPDATE posts SET rolloverAt=? WHERE id IN (?,?)')
+    let previousOrder = 0
     for (const post of queue) {
       // Member-triggered delivery drift can be corrected only on routes that
       // were actually sent. Keep other queues' reserved slots in place.
-      const protectedTime = sentTo && routes.all(post.id,post.secondId).some(d => !sentTo.has(d.botId))
+      const protectedTime = sentTo && routes.all(post.id,post.secondId).some(d => d.status==='pending' && !sentTo.has(d.botId))
       // Pairing itself is an explicit schedule change for both selected posts.
       // Later changes by a member must respect both creators' reservations.
       const preserveExisting = member && (!daily ||
@@ -300,16 +312,41 @@ export class Pipeline {
         routes.all(post.id,post.secondId).some(d => !member.ids.has(d.botId)))
       // A pair sends two posts from one slot. Both count toward a daily limit.
       post.weight = post.secondId ? 2 : 1
-      if (post.manual || ((preserveExisting || protectedTime) && post.scheduledAt !== null)) {
-        fixed.push({time:post.scheduledAt, weight:post.weight})
+      if (capacity) {
+        post.channels = this.channels.pending(post.id,post.secondId)
+        if (post.secondId && capacity.next(this.now(),post.channels)===null) {
+          this.holdPair(post.id,post.secondId)
+          continue
+        }
+      }
+      // Keep a stable order across channels. A post with only one full
+      // destination may be moved to tomorrow before its first dispatch.
+      // Sorting by that new slot lets every later mixed post jump the line.
+      // Start with existing reservations, append new work in capture order,
+      // and treat both posts in a pair as one unit until they are separated.
+      if (!post.manual) {
+        const order = capacity ? Math.max(previousOrder+1,post.rolloverAt ?? post.scheduledAt ?? this.now()) : null
+        if (order!==post.rolloverAt || (post.secondId && post.secondOrder!==order)) {
+          remember.run(order,post.id,post.secondId)
+        }
+        previousOrder = order ?? 0
+      }
+      const locked = (preserveExisting || protectedTime) && post.scheduledAt !== null
+      if (post.manual || locked) {
+        // Ignore legacy times outside the supported calendar when planning
+        // unrelated posts. Leave the affected custom time for owner review.
+        if (post.scheduledAt >= scheduleEnd) continue
+        const time = Math.max(this.now(),post.scheduledAt)
+        fixed.push({time, weight:post.weight})
       } else auto.push(post)
+      if (capacity) reservations.push({post,locked})
     }
+    if (capacity) this.channels.reserveFixed(capacity,reservations)
     const update = this.db.prepare('UPDATE posts SET scheduledAt=? WHERE id IN (?,?)')
     if (daily) {
       // Posts already sent today use up that day's allowance.
-      const sent = daily.limit ? this.db.prepare("SELECT completedAt FROM posts WHERE state='sent' AND completedAt>=?")
-        .all(this.now() - 2 * 1440 * minute).map(row => row.completedAt) : []
-      const times = spreadTimes(config,this.now(),auto,fixed,sent)
+      const sent = daily.limit ? this.channels.postTimes(daily.timeZone) : []
+      const times = spreadTimes(config,this.now(),auto,fixed,sent,capacity)
       auto.forEach((post,i) => {
         if (post.scheduledAt !== times[i]) update.run(times[i],post.id,post.secondId)
       })
@@ -317,10 +354,28 @@ export class Pipeline {
     }
     // Keep the exact gap after a tick, even if the timer ran a fraction of a second late.
     let slot = Math.max(lastRun ? lastRun + gap : resetBuffer ? roundUp(this.now()) : auto[0]?.scheduledAt || 0, this.now())
-    if (member) {
+    if (capacity && !lastRun) slot = roundUp(this.now())
+    if (member && !capacity) {
       for (const p of queue) if (!p.manual && p.scheduledAt !== null) slot = Math.max(slot, p.scheduledAt + gap)
     }
     for (const post of auto) {
+      if (capacity) {
+        // A full channel must not push an unrelated post into tomorrow.
+        const earliest = Math.max(slot,roundUp(post.undoUntil),sentTo ? post.scheduledAt || 0 : 0)
+        let at = earliest
+        for (;;) {
+          if (post.secondId) at = capacity.next(at,post.channels)
+          else if (post.channels.length) at = Math.min(...post.channels.map(id=>capacity.next(at,[id])))
+          const collision = fixed.find(({time})=>Math.abs(time-at)<gap)
+          if (!collision) break
+          at = roundUp(collision.time+gap)
+        }
+        for (const id of post.channels) capacity.reserve(at,[id])
+        if (at===earliest && (!sentTo || (post.scheduledAt ?? 0)<=slot)) slot = at+gap
+        else fixed.push({time:at})
+        update.run(at,post.id,post.secondId)
+        continue
+      }
       if (sentTo && post.scheduledAt !== null) slot = Math.max(slot,post.scheduledAt)
       if (slot < post.undoUntil) slot = roundUp(post.undoUntil)
       for (const {time} of fixed) {
@@ -461,7 +516,8 @@ export class Pipeline {
       const slot = posts.find(p=>p.state==='queued' && !p.manual && p.scheduledAt >= ready)?.scheduledAt ?? null
       const ids = [first.id,second.id]
       this.db.prepare('INSERT INTO post_pairs(firstId,secondId) VALUES(?,?)').run(...ids)
-      this.db.prepare("UPDATE posts SET state='queued',manual=0,scheduledAt=?,undoHash=NULL WHERE id IN (?,?)")
+      this.channels.checkPair(first.id)
+      this.db.prepare("UPDATE posts SET state='queued',manual=0,scheduledAt=?,undoHash=NULL,rolloverAt=NULL WHERE id IN (?,?)")
         .run(slot,...ids)
       this.db.prepare('UPDATE deliveries SET authorizedBy=? WHERE postId IN (?,?)').run(userId,...ids)
       // Next day is a lower bound. Neither post should move before that date
@@ -477,6 +533,7 @@ export class Pipeline {
     if (!first || first.id !== firstId) fail(409, 'These posts can no longer be paired. Check the pipeline in Relay.')
     const second = this.post(secondId)
     this.db.prepare('INSERT INTO post_pairs(firstId,secondId) VALUES(?,?)').run(firstId,secondId)
+    this.channels.checkPair(firstId)
     // Member captures in buffer mode cannot move other reserved times.
     // Use the later reservation if the first falls in the second undo window.
     const later = !scope.admin && !this.config().daily && first.scheduledAt < second.undoUntil
@@ -497,6 +554,11 @@ export class Pipeline {
 
   unlink(id) {
     this.db.prepare('DELETE FROM post_pairs WHERE firstId=? OR secondId=?').run(id,id)
+  }
+
+  holdPair(first,second) {
+    this.unlink(first)
+    this.db.prepare("UPDATE posts SET state='held',scheduledAt=NULL,undoHash=NULL WHERE id IN (?,?)").run(first,second)
   }
 
   finishPair(firstId) {
@@ -646,10 +708,24 @@ export class Pipeline {
     this.db.prepare('UPDATE posts SET highlighted=? WHERE id=?').run(+body.highlighted,id)
     if (!main) return
     if (body.highlighted) {
+      this.checkPairAddition(id,[main.id],scope,canManage)
       this.checkAssignments(post,[main.id],scope)
       this.db.prepare("INSERT INTO deliveries(postId,botId,status,authorizedBy) VALUES(?,?,'pending',?)")
         .run(id,main.id,scope.id)
+      this.channels.checkPair(id)
     } else this.cancelRevoked(id,scope.admin ? null : scope)
+    if (this.channels.active()) this.reschedule({member:scope.admin ? null : scope})
+  }
+
+  // A capped destination can delay both halves of a linked pair. A member
+  // must control both posts before adding that scheduling constraint.
+  checkPairAddition(id,added,scope,canManage) {
+    if (scope.admin || !added.length) return
+    const linked = this.db.prepare('SELECT 1 FROM post_pairs WHERE firstId=? OR secondId=?').get(id,id)
+    if (!linked || (canManage && this.visiblePair(id,scope)?.canManageOther)) return
+    if (this.bots().some(b=>b.dailyLimit!=null && added.includes(b.id))) {
+      fail(403,'This change could affect a protected schedule. Ask the owner to update the destinations.')
+    }
   }
 
   checkAssignments(post,targets,scope) {
@@ -704,7 +780,10 @@ export class Pipeline {
       return this.moveDay(post, day, scope, canManage)
     }
     // Any new scheduling decision replaces an earlier day choice.
-    if (mode !== undefined && canManage) this.db.prepare('DELETE FROM post_days WHERE postId=?').run(id)
+    if (mode !== undefined && canManage) {
+      this.db.prepare('DELETE FROM post_days WHERE postId=?').run(id)
+      this.db.prepare('UPDATE posts SET rolloverAt=NULL WHERE id=?').run(id)
+    }
     if (!canManage && (mode !== undefined || scheduledAt !== undefined || targets === undefined || post.state === 'failed')) {
       fail(403, 'Only destination choices can be changed on this post.')
     }
@@ -714,6 +793,7 @@ export class Pipeline {
         fail(400,'Mark this post as a highlight before selecting the main destination.')
       }
       this.checkAssignments(post,targets,scope)
+      if (mode===undefined) this.checkPairAddition(id,targets.filter(t=>!visible.some(d=>d.botId===t)),scope,canManage)
       // A target list replaces only visible, unsent selections. Retain the
       // original authorizer for unchanged legs and every confirmed receipt.
       const drop = this.db.prepare("DELETE FROM deliveries WHERE postId=? AND botId=? AND status!='sent'")
@@ -721,6 +801,7 @@ export class Pipeline {
       const insert = this.db.prepare(`INSERT OR IGNORE INTO deliveries
         (postId,botId,status,authorizedBy) VALUES(?,?,'pending',?)`)
       for (const t of targets) insert.run(id,t,scope.id)
+      if (mode===undefined) this.channels.checkPair(id)
     }
     if (!canManage) {
       this.settleIfEmpty(id)
@@ -733,14 +814,14 @@ export class Pipeline {
       this.db.prepare("UPDATE posts SET state='held',scheduledAt=NULL,manual=0 WHERE id=?").run(id)
     } else if (mode === 'auto' || mode === 'manual') {
       const manual = mode === 'manual'
-      if (manual && (!Number.isSafeInteger(scheduledAt) || scheduledAt < Math.max(post.undoUntil, this.now() + 1000) || scheduledAt > 8.64e15)) {
+      if (manual && (!Number.isSafeInteger(scheduledAt) || scheduledAt < Math.max(post.undoUntil, this.now() + 1000) || scheduledAt >= scheduleEnd)) {
         fail(400, 'Choose a future time, allowing at least ten seconds for undo.')
       }
       // Scheduling or explicitly retrying is a new decision by this actor.
       this.db.prepare("UPDATE deliveries SET status='pending',error=NULL,authorizedBy=? WHERE postId=? AND status!='sent'").run(scope.id,id)
       this.db.prepare("UPDATE posts SET state='queued',scheduledAt=?,manual=? WHERE id=?").run(manual ? scheduledAt : null, +manual, id)
     } else if (mode !== undefined && mode !== 'hold') fail(400, 'Unknown scheduling option.')
-    if (!this.config().daily || mode === 'manual' || mode === 'auto' || (post.state === 'queued' && (empty || mode === 'hold'))) {
+    if (this.channels.active() || !this.config().daily || mode === 'manual' || mode === 'auto' || (post.state === 'queued' && (empty || mode === 'hold'))) {
       this.reschedule({member:scope.admin ? null : scope})
     }
   }
@@ -751,7 +832,7 @@ export class Pipeline {
     for (const [id,until] of this.pairOffers) if (until <= now) this.pairOffers.delete(id)
     const due = this.db.prepare(`SELECT * FROM posts WHERE state='queued' AND scheduledAt<=?
       AND undoUntil<=? AND NOT EXISTS (SELECT 1 FROM post_pairs WHERE secondId=posts.id)
-      ORDER BY scheduledAt,rowid`).iterate(now,now)
+      ORDER BY coalesce(rolloverAt,scheduledAt),rowid`).iterate(now,now)
     let post
     for (const row of due) {
       if (!row.manual && this.pairOffers.has(row.id)) continue
@@ -760,9 +841,18 @@ export class Pipeline {
     }
     // A sleeping or restarted worker can miss an entire window. Re-plan
     // overdue automatic work instead of flushing the backlog after closing.
-    if (post && !post.manual && now >= post.scheduledAt + minute && this.config().daily) {
-      this.atomic(() => this.reschedule())
-      return
+    if (post && !post.manual) {
+      const {daily} = this.config()
+      // Send now or a late custom send may have consumed the remaining
+      // allowance since the schedule was planned. Recheck at dispatch.
+      const used = daily?.limit ? this.sentToday()+this.channels.customCount(daily.timeZone,now) : 0
+      const slotsLeft = daily?.limit ? daily.limit-used : Infinity
+      const pairNeedsRoom = used>0 && slotsLeft===1 && this.db.prepare(
+        'SELECT 1 FROM post_pairs WHERE firstId=?').get(post.id)
+      if (daily && (now>=post.scheduledAt+minute || slotsLeft<=0 || pairNeedsRoom)) {
+        this.atomic(() => this.reschedule())
+        return
+      }
     }
     if (post) await this.#deliver(parseLinks(post))
   }
@@ -787,6 +877,10 @@ export class Pipeline {
     if (!pending.length || pending.length !== targets.length ||
         pending.some(d => !targets.includes(d.botId) || (revisions?.[d.botId] ?? 0) !== allowed.get(id,d.botId)?.revision)) {
       fail(409, 'The destinations changed. Review the post again.')
+    }
+    const capacity = this.channels.calendar()
+    if (capacity && !capacity.fits(this.now(),targets)) {
+      fail(409,'A selected destination has reached its daily limit. Leave the post scheduled or change its destinations.')
     }
     this.unlink(id)
     const confirmed = await this.#deliver(post,userId)
@@ -838,10 +932,26 @@ export class Pipeline {
     }
   }
 
-  async #deliver(post, requestedBy = null) {
+  async #deliver(post, requestedBy = null, following = false) {
     const now = this.now()
+    const automaticId = !requestedBy && !post.manual ? post.id : null
     this.busy = true
     try {
+      // A manual send or late worker can use a slot after the schedule was
+      // calculated. A linked pair still needs room for both posts together.
+      const pair = this.db.prepare('SELECT secondId FROM post_pairs WHERE firstId=?').get(post.id)
+      if (pair) {
+        const capacity = this.channels.calendar({automaticId,now})
+        const next = capacity ? capacity.next(now,this.channels.pending(post.id,pair.secondId)) : now
+        if (next !== now) {
+          this.atomic(()=>{
+            if (next===null) this.holdPair(post.id,pair.secondId)
+            else this.db.prepare('UPDATE posts SET scheduledAt=NULL WHERE id IN (?,?)').run(post.id,pair.secondId)
+            this.reschedule({sentTo:new Set()})
+          })
+          return 0
+        }
+      }
       this.db.prepare("UPDATE posts SET state='sending' WHERE id=?").run(post.id)
       const targets = this.db.prepare(`SELECT botId FROM deliveries
         WHERE postId=? AND status='pending' ORDER BY rowid`).all(post.id)
@@ -852,6 +962,7 @@ export class Pipeline {
       const mark = this.db.prepare('UPDATE deliveries SET status=?,error=? WHERE postId=? AND botId=?')
       const attempted = new Set()
       let memberJob = false
+      let deferred = false
       let confirmed = 0
       const canSend = this.db.prepare(`SELECT 1 FROM accounts a WHERE a.id=? AND
         (a.admin=1 OR EXISTS(SELECT 1 FROM member_destinations WHERE memberId=a.id AND botId=?))`)
@@ -864,8 +975,17 @@ export class Pipeline {
           mark.run('failed','Manual delivery stopped. Review access and pipeline status.',post.id,botId)
           continue
         }
-        attempted.add(botId)
         if (!bot.byOwner) memberJob = true
+        const at = this.now()
+        // The pair already acquired its joint reservation before either
+        // post started. A custom time added while the first send is in
+        // flight must wait. Recheck actual receipts and permissions anyway.
+        const reserveFor = pair || following ? null : automaticId
+        if (bot.dailyLimit!=null && !this.channels.calendar({automaticId:reserveFor,now:at}).fits(at,[botId])) {
+          deferred = true
+          continue
+        }
+        attempted.add(botId)
         mark.run('sending', null, post.id, bot.id)
         let messageId
         try {
@@ -874,15 +994,28 @@ export class Pipeline {
           mark.run('failed', e.message, post.id, bot.id)
           continue
         }
-        this.db.prepare(`UPDATE deliveries SET status='sent',error=NULL,sentLabel=?,sentMessageId=?,
-          sentAccountId=?,sentTarget=?,sentAt=? WHERE postId=? AND botId=?`)
-          .run(bot.group,typeof messageId === 'string' ? messageId : null,bot.accountId,bot.target,this.now(),post.id,bot.id)
+        const sentAt = this.now()
+        this.atomic(()=>{
+          this.db.prepare(`UPDATE deliveries SET status='sent',error=NULL,sentLabel=?,sentMessageId=?,
+            sentAccountId=?,sentTarget=?,sentAt=?,historyAt=? WHERE postId=? AND botId=?`)
+            .run(bot.group,typeof messageId === 'string' ? messageId : null,bot.accountId,bot.target,sentAt,sentAt,post.id,bot.id)
+          this.channels.record(post.id,bot,sentAt)
+        })
         confirmed++
       }
       const followUp = this.atomic(() => {
         this.cancelRevoked(post.id)
+        let requeue = false
         if (!this.settleIfEmpty(post.id)) {
-          this.db.prepare("UPDATE posts SET state='failed',scheduledAt=NULL,completedAt=? WHERE id=?").run(this.now(),post.id)
+          requeue = deferred && !!this.db.prepare("SELECT 1 FROM deliveries WHERE postId=? AND status='pending'").get(post.id)
+          if (requeue) {
+            // Leave only unsent copies pending. Confirmed destinations are
+            // immutable and won't be retried when the next day starts.
+            // Preserve the original due time for FIFO ordering when several
+            // posts spill over, even after a restart or a later reflow.
+            this.db.prepare(`UPDATE posts SET state='queued',rolloverAt=coalesce(rolloverAt,scheduledAt),
+              scheduledAt=NULL,manual=0 WHERE id=?`).run(post.id)
+          } else this.db.prepare("UPDATE posts SET state='failed',scheduledAt=NULL,completedAt=? WHERE id=?").run(this.now(),post.id)
         }
         // An explicit send does not consume an automatic slot, move another
         // post or wake an overdue backlog.
@@ -890,14 +1023,19 @@ export class Pipeline {
           this.db.prepare('UPDATE settings SET lastRun=?').run(now)
           // Daily slots already account for this send. Keep the promised
           // times stable until a queue change or a missed slot requires a reflow.
-          if (!this.config().daily) this.reschedule({sentTo:memberJob ? attempted : undefined})
+          if (!requeue && !this.config().daily) this.reschedule({sentTo:memberJob ? attempted : undefined})
         }
         // Re-read after all provider awaits. Removing, holding or separately
         // scheduling the follower while the first sends cancels the link.
-        if (!requestedBy) return this.finishPair(post.id)
+        const follow = !requestedBy && this.finishPair(post.id)
+        if (requeue) {
+          const affected = new Set([...attempted,...this.channels.pending(post.id)])
+          this.reschedule({sentTo:memberJob ? affected : undefined})
+        }
+        return follow
       })
       if (followUp && this.deliveryEnabled && !this.config().paused && this.now() >= followUp.undoUntil) {
-        await this.#deliver(followUp)
+        await this.#deliver(followUp,null,true)
       }
       return confirmed
     } finally {

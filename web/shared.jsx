@@ -56,9 +56,10 @@ export function Targets({ active, onToggle, deliveries=[], compact=false, highli
       const main = bot.id === data.mainBotId
       const locked = main && !highlighted
       const title = brand(bot.platform) + ' · ' + label + (main ? ' · Main destination · Highlights only' : '')
+      const usage = bot.dailyLimit != null && bot.sentToday != null ? ' · '+bot.sentToday+' / '+bot.dailyLimit+' sent today' : ''
       const multiple = main || data.bots.filter(b => b.platform === bot.platform).length > 1 || / · Topic \d+$/.test(bot.group)
       return <button key={bot.id} type="button" className={'target '+bot.platform+(multiple ? ' named':'')+(main ? ' main-target':'')} aria-label={title} aria-pressed={on}
-        title={done ? title + ' (sent)' : title} disabled={!onToggle || locked || done || busy} onClick={() => onToggle(bot.id)}>
+        title={title+usage+(done ? ' (sent)' : '')} disabled={!onToggle || locked || done || busy} onClick={() => onToggle(bot.id)}>
         <BrandIcon platform={bot.platform}/><span>{multiple ? label : brand(bot.platform)}</span>
         {main && <Star size={13} fill="currentColor" aria-hidden="true"/>}{done && <Check size={12}/>}
       </button>

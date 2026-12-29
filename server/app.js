@@ -156,14 +156,17 @@ export async function createApp(db, options) {
       const canHighlight = !main || scope.ids.has(main.id)
       const mainBotId = canHighlight ? main?.id ?? null : null
       const {buffer,paused,daily,deliveryEnabled,manualOnly} = queue.config()
+      const board = queue.reader.board(scope)
       return { ...info, buffer, paused, daily, deliveryEnabled, manualOnly, mainBotId, canHighlight, hasKey: accounts.hasKey(user.id),
         // Workspace-wide, like the daily limit it is measured against.
         ...(user.admin && daily && {sentToday:queue.sentToday()}),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
         ...(user.admin && {invites:accounts.listInvites(),resets:accounts.listResets(),activity:accounts.activity(),
           ...(!demo && !offline && {telegramInbox:inbox.view()})}),
-        ...queue.reader.board(scope), pairCandidate:queue.pairCandidate(scope,{allowWeb:true})?.id,
-        bots: user.admin ? bots : bots.map(({id,platform,group,revision}) => ({id,platform,group,...(id===mainBotId && {revision})})) }
+        ...board, pairCandidate:queue.pairCandidate(scope,{allowWeb:true})?.id,
+        ...(user.admin ? queue.channels.summary(bots,board.posts,mainBotId) : {
+          bots:bots.map(({id,platform,group,revision}) => ({id,platform,group,...(id===mainBotId && {revision})}))
+        }) }
     }
     if (method === 'POST' && ['/api/setup','/api/login','/api/invites/redeem','/api/password-reset/redeem'].includes(path)) {
       const ip = throttle(req)
@@ -234,6 +237,8 @@ export async function createApp(db, options) {
     } else if (path === '/api/key' && method === 'DELETE') {
       accounts.revokeKey(user.id)
       record('key.revoked')
+    } else if (path === '/api/settings/channel-limits' && method === 'PATCH') {
+      queue.channels.configure(body,user.id,record)
     } else if (path === '/api/settings/highlights' && method === 'PATCH') {
       queue.configureHighlights(body,user.id)
       record('highlights.updated',{botId:body.mainBotId,previousMainBotId:body.previousMainBotId})

@@ -99,7 +99,7 @@ export function ScheduleSettings({spread}) {
         </label>
         <label>Posts per day <span className="optional">Optional</span>
           <input type="number" min="1" max="1440" step="1" inputMode="numeric" value={limit} placeholder="No limit" onChange={e=>setLimit(e.target.value)}/>
-          <small>When a day reaches the limit, the rest move to the next day. Posts already sent today and custom times count toward it. A pair counts as two posts.</small>
+          <small>This covers the whole workspace. Overflow moves to the next day. Sent posts and custom times count. A pair counts as two. For separate limits, use Settings → Channel limits.</small>
         </label>
         <small>Each minute has one slot. Paired posts share a slot and go out back-to-back. When the window closes or fills up, the rest start the next day. Posts on hold and custom times stay as they are. Use <b>Next day</b> on a post to keep it for a later day.</small>
       </> : <>

@@ -34,7 +34,7 @@ export function localActor(req,path,body,origin) {
     (method==='POST' && ['/api/posts','/api/posts/pair'].includes(path)) ||
     (method==='POST' && /^\/api\/bots\/[a-f0-9-]+\/(discover|add)$/.test(path)) ||
     (method==='POST' && ['/api/bots','/api/bots/check'].includes(path) && body.accountId && body.platform==='discord') ||
-    (method==='PATCH' && ['/api/settings/highlights','/api/settings'].includes(path)) ||
+    (method==='PATCH' && ['/api/settings/highlights','/api/settings/channel-limits','/api/settings'].includes(path)) ||
     (method==='PATCH' && /^\/api\/users\/[a-f0-9-]+\/access$/.test(path)) ||
     (['PATCH','DELETE'].includes(method) && /^\/api\/(posts|bots)\/[a-f0-9-]+$/.test(path))
   if (!allowed) fail(403,'This action is unavailable during offline testing.')

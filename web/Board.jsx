@@ -43,12 +43,14 @@ export function SendNowDialog({post,receipt}) {
 
   const active = selected(post)
   const destinations = data.bots.filter(bot=>receipt.targets.includes(bot.id))
+  const full = destinations.find(bot=>bot.dailyLimit!=null && bot.sentToday>=bot.dailyLimit)
   const changed = post.state !== 'queued' || post.canManage !== true || !destinations.length ||
     post.scheduledAt !== receipt.scheduledAt || post.pairPosition !== receipt.pairPosition || active.length !== receipt.targets.length ||
     destinations.length !== receipt.targets.length || !active.every(id=>receipt.targets.includes(id)) ||
     post.deliveries.some(d=>(d.revision ?? 0)!==receipt.revisions[d.botId])
   const blocked = deliveryBlock(data) || (data.manualOnly && !data.user.admin ? 'Only the owner can send a post in manual mode.' :
-    changed ? 'This post changed. Close the dialog and review it again.' : '')
+    changed ? 'This post changed. Close the dialog and review it again.' :
+    full ? destinationLabel(full,data.bots)+' has reached its daily limit. Leave this post scheduled or change its destinations.' : '')
   function send() {
     if (busy || blocked || remaining) return
     submit('/posts/'+post.id+'/send-now','POST',receipt,data.demo ? 'Simulated delivery complete' : 'Post sent')

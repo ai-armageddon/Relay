@@ -1,0 +1,23 @@
+.limits-setting { flex-wrap:wrap }
+.limits-setting > div { flex:1 1 190px; min-width:0; overflow-wrap:anywhere }
+.limits-setting > svg { color:#55585c }
+.limits-setting .button { margin-left:auto }
+.limit-usage { font-variant-numeric:tabular-nums }
+.limit-usage.full { color:#b13e19; font-weight:600 }
+.limit-list { display:grid; gap:7px; max-height:min(400px,44vh); overflow:auto; margin:0; padding:0; list-style:none; border-radius:10px }
+.limit-row { display:flex; align-items:center; gap:10px; min-width:0; border:1px solid var(--line); border-radius:10px; padding:10px 12px }
+.limit-row > svg { color:var(--logo) }
+.limit-row:focus-within { border-color:var(--edge); background:var(--bg) }
+.limit-info { flex:1; min-width:0; overflow-wrap:anywhere }
+.limit-info small { margin:2px 0 0; font-size:12px; color:#60636b }
+.limit-info .limit-main { color:#8f5206 }
+.limit-main svg { display:inline-block; vertical-align:-1px; margin-right:4px }
+.limit-info .limit-usage.full { color:#b13e19 }
+.limit-row input { flex:none; width:98px; min-height:40px }
+.channel-limits .limit-zone { font-size:13px }
+.channel-limits .form-footer { flex-wrap:wrap }
+@media(max-width:560px) {
+  .settings .limits-setting > div { flex-basis:calc(100% - 30px); max-width:calc(100% - 30px) }
+  .limits-setting .button { margin-left:27px }
+  .limit-row { padding:10px }
+}

@@ -59,7 +59,8 @@ export class PostReader {
     this.searchable = searchIndex(db)
     // Keep a seekable feed per destination. A member with a sparse grant should
     // never have to read through the entire owner's archive to find one page.
-    if (!db.prepare("PRAGMA table_info(deliveries)").all().some(c=>c.name==='historyAt')) {
+    const needsTime = !db.prepare("PRAGMA table_info(deliveries)").all().some(c=>c.name==='historyAt')
+    if (needsTime) {
       db.exec(`ALTER TABLE deliveries ADD COLUMN historyAt INTEGER;
         UPDATE deliveries SET historyAt=(SELECT completedAt FROM posts WHERE id=postId AND state='sent');`)
     }
@@ -72,6 +73,20 @@ export class PostReader {
         ALTER TABLE deliveries ADD COLUMN sentAt INTEGER;
         ALTER TABLE deliveries ADD COLUMN deletedAt INTEGER;`)
     }
+    // The old feed copied the whole post's completion time into each route.
+    // Preserve each actual send time instead, including copies already delivered
+    // while another route rolls over. Keep legacy dates when no receipt exists.
+    const version = db.prepare('PRAGMA user_version').get().user_version
+    if (needsTime || version<2) {
+      db.exec(`DROP TRIGGER IF EXISTS history_time;
+        UPDATE deliveries SET historyAt=sentAt
+        WHERE status='sent' AND sentAt IS NOT NULL AND historyAt IS NOT sentAt;
+        UPDATE deliveries SET historyAt=(SELECT completedAt FROM posts WHERE id=postId)
+        WHERE status='sent' AND historyAt IS NULL AND sentAt IS NULL;`)
+      // Keep the original attempt date for old partial sends, before grant
+      // cleanup can close them. This supplies no new provider receipt or ID.
+      if (version<2) db.exec('PRAGMA user_version=2')
+    }
     db.exec(`CREATE INDEX IF NOT EXISTS active_posts ON posts(url,id) WHERE state!='sent';
       CREATE INDEX IF NOT EXISTS pending_routes ON deliveries(postId,botId) WHERE status IN ('pending','failed');
       CREATE INDEX IF NOT EXISTS sent_posts ON posts(state,completedAt,id) WHERE state='sent';
@@ -80,7 +95,7 @@ export class PostReader {
       CREATE INDEX IF NOT EXISTS deleted_routes ON deliveries(botId,deletedAt) WHERE deletedAt IS NOT NULL;
       CREATE TRIGGER IF NOT EXISTS history_time AFTER UPDATE OF state,completedAt ON posts
       WHEN new.state='sent' OR old.state='sent' BEGIN
-        UPDATE deliveries SET historyAt=CASE WHEN new.state='sent' THEN new.completedAt END
+        UPDATE deliveries SET historyAt=CASE WHEN new.state='sent' THEN coalesce(historyAt,new.completedAt) END
           WHERE postId=new.id;
       END;
       CREATE TRIGGER IF NOT EXISTS history_insert AFTER INSERT ON deliveries WHEN new.status='sent' BEGIN

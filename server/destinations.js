@@ -71,7 +71,7 @@ export class Destinations {
 
   list() {
     return this.db.prepare(`SELECT b.id,b.accountId,b.platform,b.target,a.name,b."group",b.threadId,
-      b.revision,a.revision AS accountRevision FROM bots b JOIN bot_accounts a ON a.id=b.accountId
+      b.revision,b.dailyLimit,a.revision AS accountRevision FROM bots b JOIN bot_accounts a ON a.id=b.accountId
       ORDER BY b.rowid`).all()
   }
 

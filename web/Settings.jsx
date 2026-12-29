@@ -7,6 +7,7 @@ import { SendNowDialog } from './Board'
 import { PairPostsDialog } from './PairPosts'
 import { DiscoverDestinations } from './DiscoverDestinations'
 import { HighlightChoice, HighlightSettings, MainDestinationDialog } from './HighlightSettings'
+import { ChannelLimitsDialog, ChannelLimitsSetting, LimitUsage } from './ChannelLimits'
 
 const addLabel = platform => platform === 'discord' ? 'Add channel' : 'Add chat'
 
@@ -45,7 +46,7 @@ function BotAccounts() {
       </div>
       <ul className="account-destinations">
         {destinations.map((bot,index) => <li className="row between" key={bot.id}>
-          <div className="destination-info"><b>{bot.group}</b><small>{bot.target}</small></div>
+          <div className="destination-info"><b>{bot.group}</b><small>{bot.target}</small><LimitUsage bot={bot}/></div>
           {!data.demo && accountId && (platform === 'discord' || index === destinations.findIndex(d=>d.target===bot.target)) &&
             <button className="find-destinations" aria-haspopup="dialog" aria-label={find+' for '+bot.group}
               onClick={()=>show('discover',{id:bot.id})}><Search size={14}/>{find}</button>}
@@ -82,6 +83,7 @@ export function Settings() {
         : data.bots.length ? 'New posts use your eligible destinations by default. You can change your choices on each post.'
         : 'No destinations assigned. You can save posts on hold and ask the administrator for access.'}</p>
       {admin && <HighlightSettings/>}
+      {admin && <ChannelLimitsSetting/>}
       {admin ? <BotAccounts/> : data.bots.map(bot => <div className="setting-item" key={bot.id}>
         <div className={'logo '+bot.platform}><BrandIcon platform={bot.platform} size={21}/></div>
         <div><b>{brand(bot.platform)} · {bot.group}</b>{bot.id===data.mainBotId && <small>Main destination · Highlights only</small>}</div>
@@ -158,7 +160,7 @@ const actionLabels = {
   'member.added':'Added a login','member.access-updated':'Changed destination access','member.removed':'Removed a member',
   'account.password-changed':'Changed their password','account.password-reset':'Reset their password',
   'member.reset-created':'Created a password reset link','member.reset-revoked':'Revoked a password reset link',
-  'settings.updated':'Updated pipeline settings','bot.account-updated':'Updated a bot account',
+  'settings.updated':'Updated pipeline settings','channel-limits.updated':'Changed channel limits','bot.account-updated':'Updated a bot account',
   'destination.updated':'Updated a destination','destination.connected':'Connected a destination','destination.disconnected':'Disconnected a destination',
   'telegram-inbox.connected':'Connected the Telegram inbox','telegram-inbox.link-created':'Created a Telegram inbox link',
   'telegram-inbox.linked':'Linked a Telegram account to the inbox','telegram-inbox.updated':'Changed Telegram inbox settings',
@@ -876,6 +878,7 @@ export function Modals() {
     case 'key': return <KeyDialog/>
     case 'add': return <Add/>
     case 'mainDestination': return data.user.admin && <MainDestinationDialog/>
+    case 'channelLimits': return data.user.admin && <ChannelLimitsDialog/>
     case 'bot': return data.user.admin && <Bot accountId={modal.accountId} initialTarget={modal.initialTarget}/>
     case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>
     case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>
