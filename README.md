@@ -170,3 +170,5 @@ npm run build
 ```
 
 The tests use SQLite, a loopback server, mock provider responses and a mocked Chrome worker. The [X feed fixture](tests/extension/feed.html) covers quotes and dynamically mounted posts for isolated browser tests. The [sample artwork notes](docs/sample-art.md) describe the demo imagery.
+
+Run `npm run test:routing` to check 140 deterministic queues with in-memory SQLite and a fake sender. For a longer check, use `npm run test:routing -- 4200`. The test compares day forecasts with simulated deliveries across 20 time zones, checks caps and posting order, and reopens the queue between deliveries. A failure prints the command to replay its seed. This test uses neither the local workspace nor a running server.

@@ -19,7 +19,8 @@
     "verify:release": "node scripts/verify-repost.js --origin",
     "release:repost": "node scripts/release-repost.js",
     "test": "node --test tests/*.test.js tests/extension/*.test.js",
-    "test:offline": "node --test tests/accounts.test.js tests/history.test.js tests/invites.test.js tests/bots.test.js tests/extension/*.test.js tests/onboarding.test.js tests/permissions.test.js tests/pipeline.test.js tests/daily.test.js tests/links.test.js tests/pairing.test.js tests/production.test.js tests/release.test.js tests/send-now.test.js tests/telegram-topics.test.js tests/destinations.test.js tests/passwords.test.js tests/telegram-inbox.test.js tests/daily-limit.test.js tests/delete-message.test.js tests/discovery-providers.test.js tests/discovery.test.js tests/highlights.test.js tests/offline-workspace.test.js tests/channel-limits.test.js tests/channel-allocation.test.js tests/channel-plan.test.js tests/manual-quota.test.js tests/quota-zones.test.js"
+    "test:routing": "node tests/simulation/routing.js",
+    "test:offline": "node --test tests/accounts.test.js tests/history.test.js tests/invites.test.js tests/bots.test.js tests/extension/*.test.js tests/onboarding.test.js tests/permissions.test.js tests/pipeline.test.js tests/daily.test.js tests/links.test.js tests/pairing.test.js tests/production.test.js tests/release.test.js tests/send-now.test.js tests/telegram-topics.test.js tests/destinations.test.js tests/passwords.test.js tests/telegram-inbox.test.js tests/daily-limit.test.js tests/delete-message.test.js tests/discovery-providers.test.js tests/discovery.test.js tests/highlights.test.js tests/offline-workspace.test.js tests/channel-limits.test.js tests/channel-allocation.test.js tests/channel-plan.test.js tests/limits-sequence.test.js tests/manual-quota.test.js tests/plan-consistency.test.js tests/quota-zones.test.js"
   },
   "devDependencies": {
     "@fontsource-variable/geist": "5.3.1",
