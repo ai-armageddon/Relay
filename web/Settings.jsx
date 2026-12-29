@@ -181,6 +181,23 @@ const actionLabels = {
   'telegram-inbox.disconnected':'Disconnected the Telegram inbox',
 }
 
+function RoutingActivity({event}) {
+  const detail=event.detail
+  const label=bot=>bot ? brand(bot.platform)+' · '+bot.group : 'No main destination'
+  if (event.action==='highlights.updated' && 'main' in detail) {
+    return <small>{label(detail.previousMain)} → {label(detail.main)}</small>
+  }
+  if (event.action!=='channel-limits.updated' || !Array.isArray(detail.changes)) return null
+  const limit=n=>n==null ? 'No limit' : n+' per day'
+  const rows=detail.changes.map(bot=><small key={bot.id}>
+    {label(bot)} · {limit(bot.previousLimit)} → {limit(bot.limit)}
+  </small>)
+  return <>
+    {detail.previousTimeZone!==detail.timeZone && <small>Time zone · {detail.previousTimeZone} → {detail.timeZone}</small>}
+    {rows.length<=3 ? rows : <details><summary>{rows.length} changed limits</summary>{rows}</details>}
+  </>
+}
+
 function Activity() {
   const {data,request} = usePortal()
   const [older,setOlder] = useState(null)
@@ -208,7 +225,8 @@ function Activity() {
         <div>{actionLabels[event.action] ?? event.action}{detail.member && ' · '+detail.member}{detail.mode && ' · '+detail.mode}{event.source==='extension' && ' · Chrome extension'}{event.source==='server' && ' · Server recovery'}{event.source==='telegram' && ' · Telegram inbox'}{detail.bot && ' · @'+detail.bot}{detail.telegram && ' · '+detail.telegram}</div>
         {detail.url && <small>{detail.url}</small>}
         {names?.length>0 && <small>{names.join(', ')}</small>}
-        {detail.botId && <small>{bot ? brand(bot.platform)+' · '+bot.group : detail.botId}</small>}
+        <RoutingActivity event={event}/>
+        {detail.botId && !('main' in detail) && <small>{bot ? brand(bot.platform)+' · '+bot.group : detail.botId}</small>}
         {detail.inviteId && <small>Invitation {detail.inviteId.slice(0,8)}</small>}
       </li>
     })}</ul> : <p>No activity recorded yet.</p>}

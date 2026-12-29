@@ -176,24 +176,63 @@ export class Pipeline {
       JOIN bots b ON b.id=s.mainBotId AND b.accountId IS NOT NULL WHERE s.id=1`).get()
   }
 
-  configureHighlights({mainBotId,previousMainBotId,revision},userId) {
-    if (!this.scope(userId).admin) fail(403,'Only the owner can change the main destination.')
+  // Switching the main route cancels ordinary pending copies. Let the owner
+  // review exactly that set even if another tab captures work before Save.
+  // Moving an automatic slot or editing an unrelated card is harmless.
+  mainImpact(posts) {
+    const byBot=new Map()
+    for (const [i,post] of posts.entries()) {
+      if (post.highlighted) continue
+      const routes=post.deliveries.filter(d=>d.status==='pending' || d.status==='failed')
+      if (!routes.length) continue
+      const other=post.pairPosition ? posts[i+(post.pairPosition===1 ? 1 : -1)]?.id : null
+      const row=createHash('sha256').update(JSON.stringify([post.id,post.state,post.manual,other,
+        post.deliveries.map(d=>[d.botId,d.status,d.revision])])).digest('base64url')
+      for (const {botId} of routes) {
+        if (!byBot.has(botId)) byBot.set(botId,[])
+        byBot.get(botId).push(row)
+      }
+    }
+    return Object.fromEntries([...byBot].map(([id,rows])=>[id,
+      createHash('sha256').update(rows.sort().join('\n')).digest('base64url')]))
+  }
+
+  configureHighlights({mainBotId,previousMainBotId,revision,review},userId,record) {
+    const scope=this.scope(userId)
+    if (!scope.admin) fail(403,'Only the owner can change the main destination.')
     if (this.busy || this.db.prepare("SELECT 1 FROM posts WHERE state='sending'").get()) {
       fail(409,'Wait for delivery to finish before changing the main destination.')
     }
-    if (previousMainBotId !== (this.mainDestination()?.id ?? null)) fail(409,'The main destination changed. Review it again.')
+    const current=this.mainDestination()
+    if (previousMainBotId !== (current?.id ?? null) ||
+        (review!==undefined && review?.previousRevision!==(current?.revision ?? null))) {
+      fail(409,'The main destination changed. Review it again.')
+    }
+    const bots = this.bots()
     if (mainBotId !== null) {
-      const next = this.bots().find(b=>b.id===mainBotId)
+      const next = bots.find(b=>b.id===mainBotId)
       if (!next || next.revision !== revision) fail(409,'This destination changed. Review it again.')
       this.destinations.assertUniqueMain(next)
     } else if (revision !== null) fail(400,'Choose a destination or turn off highlights-only delivery.')
     this.atomic(()=>{
+      if (review!==undefined) {
+        const affected=mainBotId ? this.mainImpact(this.list(scope))[mainBotId] ?? null : null
+        if (review.affected!==affected) fail(409,'The affected posts changed. Review them again before saving.')
+      }
       this.db.prepare('UPDATE settings SET mainBotId=? WHERE id=1').run(mainBotId)
       if (mainBotId) this.defaults.forget(mainBotId)
       // No retroactive additions. Remove only ineligible unsent copies using
       // the same hold and pair handling as a revoked destination grant.
       this.cancelRevoked()
       if (this.channels.active()) this.reschedule()
+      if (record) {
+        const label=id=>{
+          const bot=bots.find(b=>b.id===id)
+          return bot ? {platform:bot.platform,group:bot.group} : null
+        }
+        record('highlights.updated',{botId:mainBotId,previousMainBotId,
+          previousMain:label(previousMainBotId),main:label(mainBotId)})
+      }
     })
   }
 

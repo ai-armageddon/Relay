@@ -29,7 +29,7 @@ In **Pipeline**, filter by channel, highlight status, author, text or link. **Pe
 
 Choose **Select posts** and pick up to 50 unstarred posts to highlight or up to 50 starred posts to clear. The selection survives changes to your search. **Review selection** includes posts outside the current filters and shows which posts will stay on hold, lose their last channel or become unpaired. Confirm once or cancel. Relay checks the whole selection before saving. If a post or destination changed, refresh the selection and review again. A lost connection can leave a save unconfirmed, so check the refreshed stars before trying again.
 
-**Changing the main destination** removes pending and failed deliveries there for ordinary posts. Undelivered posts left without a destination go on hold. Sent copies stay in place. Existing highlights keep their chosen destinations. Relay does not redirect ordinary posts to a fallback channel.
+**Changing the main destination** removes pending and failed deliveries there for ordinary posts. Open **Review affected posts** to see what will stay scheduled, move to On hold, enter History or become unpaired. If another person changes the affected posts, select **Review updated posts** before confirming. Sent copies stay in place. Existing highlights keep their chosen destinations. Relay does not redirect ordinary posts to a fallback channel.
 
 ### Review upcoming highlights
 

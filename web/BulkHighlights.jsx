@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import { CheckSquare, Star } from 'lucide-react'
 import { Dialog, Footer, brand, destinationLabel, partnerOf, usePortal, when } from './shared'
+import { MainAllowance } from './HighlightSettings'
 import './bulk-highlights.css'
 
 export const canHighlight = (data,post) => data.canHighlight!==false && post.canManage &&
@@ -141,6 +142,7 @@ function BulkReview({bulk}) {
           {marking ? ' will be selected for '+listCount(count)+'.' :
             removed ? ' will be removed from '+listCount(removed)+'.' : ' is already unselected.'} Other destinations stay as selected.</p>
           : <p>No main destination is configured. Only the stars will change.</p>}
+        {marking && <MainAllowance main={main}/>}
         <ol aria-label="Selected posts">{chosen.map(p=><li key={p.id}>
           <b>{nameOf(p)}</b>
           <span>{p.text || p.url}</span>

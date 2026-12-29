@@ -165,7 +165,8 @@ export async function createApp(db, options) {
         // Workspace-wide, like the daily limit it is measured against.
         ...(user.admin && daily && {sentToday:queue.sentToday()}),
         users: user.admin ? accounts.list().map(member => ({...member,botIds:[...queue.scope(member.id).ids]})) : [],
-        ...(user.admin && {invites:accounts.listInvites(),resets:accounts.listResets(),activity:accounts.activity(),
+        ...(user.admin && {mainImpact:queue.mainImpact(board.posts),
+          invites:accounts.listInvites(),resets:accounts.listResets(),activity:accounts.activity(),
           ...(!demo && !offline && {telegramInbox:inbox.view()})}),
         ...board, pairCandidate:queue.pairCandidate(scope,{allowWeb:true})?.id,
         ...(user.admin ? queue.channels.summary(bots,board.posts,mainBotId) : {
@@ -256,8 +257,7 @@ export async function createApp(db, options) {
     } else if (path === '/api/settings/channel-limits' && method === 'PATCH') {
       queue.channels.configure(body,user.id,record)
     } else if (path === '/api/settings/highlights' && method === 'PATCH') {
-      queue.configureHighlights(body,user.id)
-      record('highlights.updated',{botId:body.mainBotId,previousMainBotId:body.previousMainBotId})
+      queue.configureHighlights(body,user.id,record)
     } else if (path === '/api/settings' && method === 'PATCH') {
       if (!user.admin) fail(403, 'Only the owner can change pipeline settings.')
       queue.settings(body)

@@ -82,6 +82,79 @@ test('main selection is opt-in, owner-only, revision checked, persistent and rev
   assert.deepEqual(ids(f.post(await f.add())),[general,news,topic].sort())
 })
 
+test('main changes review the exact affected work and ignore unrelated captures',async t=>{
+  const f=await fixture(t)
+  const {general,news}=f
+  const review=async()=>({...configure(general),review:{previousRevision:null,
+    affected:(await f.state()).mainImpact[general] ?? null}})
+  const empty=await review()
+  const one=await f.add({targets:[general]})
+  const before=await review()
+  await f.deny('PATCH',settings,empty)
+  assert.equal(f.post(one).state,'queued')
+  assert.equal((await f.state('member')).mainImpact,undefined)
+  assert.equal((await f.request('GET','state?view=history')).mainImpact,undefined)
+  // Same count and same channel, but the selection and hold consequence changed.
+  await f.edit(one,{targets:[general,news]})
+  await f.deny('PATCH',settings,before)
+  assert.deepEqual(ids(f.post(one)),[general,news].sort())
+  const newer=await review()
+  await f.edit(one,{targets:[news]})
+  const two=await f.add({targets:[general]})
+  await f.deny('PATCH',settings,newer)
+  assert.equal((await f.state()).mainBotId,null)
+  assert.equal(f.post(two).state,'queued')
+  const current=await review()
+  await f.add({targets:[news]})
+  await f.request('PATCH',settings,current)
+  assert.equal(f.post(one).state,'queued')
+  assert.equal(f.post(two).state,'held')
+  assert.equal((await f.state()).mainBotId,general)
+  assert.equal(f.send.mock.callCount(),0)
+})
+
+test('a stale main removal cannot open an edited channel to ordinary posts',async t=>{
+  const f=await fixture(t)
+  await f.setMain(f.general)
+  const route=(await f.state()).bots.find(b=>b.id===f.general)
+  const off={...configure(null,f.general),review:{previousRevision:route.revision,affected:null}}
+  await f.request('PATCH','bots/'+f.general,{...route,target:'451'})
+  await f.deny('PATCH',settings,off)
+  assert.equal((await f.state()).mainBotId,f.general)
+  await f.request('PATCH',settings,{...off,review:{previousRevision:route.revision+1,affected:null}})
+  assert.equal((await f.state()).mainBotId,null)
+})
+
+test('the owner can see the original main destination names after a switch or removal',async t=>{
+  const f=await fixture(t)
+  await f.setMain(f.general)
+  await f.setMain(f.news,f.general)
+  await f.setMain(null,f.news)
+  const changes=(await f.state()).activity.events.filter(e=>e.action==='highlights.updated')
+  const general={platform:'discord',group:'Room 101'}, news={platform:'discord',group:'Room 102'}
+  assert.deepEqual(changes.map(e=>[e.detail.previousMain,e.detail.main]),[[news,null],[general,news],[null,general]])
+  assert.equal((await f.state('member')).activity,undefined)
+})
+
+test('a failed audit does not apply a main rule, remove selections or partially change limits',async t=>{
+  const f=await fixture(t)
+  const id=await f.add({targets:[f.general]})
+  const before=await f.state()
+  const failRecord=()=>{throw Error('test logging failure')}
+  assert.throws(()=>f.queue.configureHighlights(configure(f.general),'owner',failRecord),/test logging failure/)
+  assert.equal(f.post(id).state,'queued')
+  assert.deepEqual(ids(f.post(id)),[f.general])
+  assert.equal(f.queue.mainDestination(),undefined)
+  assert.throws(()=>f.queue.channels.configure({previousTimeZone:before.limitTimeZone,timeZone:'UTC',
+    limits:before.bots.map(b=>({id:b.id,revision:b.revision,previousLimit:null,limit:2}))},'owner',failRecord),
+  /test logging failure/)
+  const after=await f.state()
+  assert.deepEqual(after.posts,before.posts)
+  assert.deepEqual(after.bots,before.bots)
+  assert.deepEqual(after.activity,before.activity)
+  assert.equal(after.limitTimeZone,before.limitTimeZone)
+})
+
 test('upgrading a pre-highlight workspace preserves existing selections until an owner chooses a main destination',async t=>{
   const f=await fixture(t)
   const {general,news}=f
