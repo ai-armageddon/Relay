@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react'
 import { ArrowUpRight, Check, ChevronRight, Copy, History, Inbox, KeyRound, Link2, Pencil, Plus, Puzzle, Radio, Search, Timer, Trash2, UserRound, Users } from 'lucide-react'
-import { BrandIcon, brand, Details, Dialog, Footer, Targets, flip, interval, localInput, selected, usePortal } from './shared'
+import { BrandIcon, brand, Details, Dialog, Footer, Targets, destinationLabel, destinationRevisions, flip, interval, localInput, scheduleSnapshot, selected, usePortal } from './shared'
 import { MotionLayout } from './MotionLayout'
 import { ScheduleSettings, windowLabel } from './Daily'
 import { SendNowDialog } from './Board'
@@ -75,6 +75,9 @@ export function Settings() {
   return <MotionLayout className="narrow settings" watch={data} items="section">
     <div className="title-row"><h1>Settings</h1></div>
     {data.offline && <div className="notice" role="status">Sample channels and posts stay in memory until restart. No credentials are needed. Relay cannot contact providers or send messages.</div>}
+    {!data.offline && !data.demo && data.deliveryEnabled===false && <div className="notice" role="status">
+      Delivery is off. Changes to this workspace are saved.{admin && ' Connecting bots, checking destinations and scanning channels still contact the provider.'}
+    </div>}
     <section>
       <div className="between row schedule-heading"><h2><Timer size={20}/>Automatic schedule</h2>
         {admin ? <button onClick={() => show('buffer')} className="button">{data.daily ? 'Spread over day' : interval(data.buffer)+' buffer'}<ChevronRight size={15}/></button>
@@ -218,18 +221,20 @@ function MemberAccess({member,invite=false}) {
   const {data,submit,change,busy} = usePortal()
   const initialIds = member?.botIds ?? []
   const [selectedIds,setSelectedIds] = useState(initialIds)
+  const [original] = useState(()=>destinationRevisions(data))
   const [created,setCreated] = useState(null)
   const botIds = data.bots.filter(bot => selectedIds.includes(bot.id)).map(bot => bot.id)
+  const targetRevisions = destinationRevisions(data,botIds)
   const revoking = initialIds.some(id => !botIds.includes(id))
   const current = member && data.users.find(user => user.id === member.id)
   const currentIds = current?.botIds ?? []
   const stale = member && (!current || current.admin || currentIds.length !== initialIds.length ||
-    currentIds.some(id => !initialIds.includes(id)))
+    currentIds.some(id => !initialIds.includes(id)) || selectedIds.some(id=>targetRevisions[id]!==original[id]))
 
   async function save(event) {
     event.preventDefault()
     if (stale || busy) return
-    if (member) return submit('/users/'+member.id+'/access','PATCH',{botIds},'Destination access updated')
+    if (member) return submit('/users/'+member.id+'/access','PATCH',{botIds,previousBotIds:initialIds,targetRevisions},'Destination access updated')
     if (invite) {
       const result = await change('/invites','POST',{botIds})
       if (result) setCreated(result)
@@ -338,14 +343,17 @@ function Schedule({ post }) {
   const [time,setTime] = useState(localInput(post.scheduledAt || Date.now()+3600000))
   const [ids,setIds] = useState(() => selected(post))
   const main = data.bots.find(b=>b.id===data.mainBotId)
-  const [original] = useState({highlighted:post.highlighted,mainBotId:data.mainBotId,revision:main?.revision})
-  const stale = post.highlighted!==original.highlighted || data.mainBotId!==original.mainBotId ||
-    main?.revision!==original.revision
+  const revisions = destinationRevisions(data)
+  const [original] = useState(()=>({post:scheduleSnapshot(post,data),mainBotId:data.mainBotId,revision:main?.revision,revisions}))
+  const stale = data.mainBotId!==original.mainBotId || main?.revision!==original.revision ||
+    JSON.stringify(scheduleSnapshot(post,data))!==JSON.stringify(original.post) ||
+    ids.some(id=>revisions[id]!==original.revisions[id])
   const active = ids.filter(id => data.bots.some(bot => bot.id === id) && (id!==data.mainBotId || post.highlighted))
   function save(event) {
     event.preventDefault()
     if (stale || !active.length) return
-    submit('/posts/'+post.id,'PATCH',{mode,targets:active,scheduledAt:new Date(time).getTime()},'Post scheduled')
+    const review={...original.post,targetRevisions:Object.fromEntries(active.map(id=>[id,original.revisions[id]]))}
+    submit('/posts/'+post.id,'PATCH',{mode,targets:active,scheduledAt:new Date(time).getTime(),review},'Post scheduled')
   }
   return <Dialog title={post.state === 'failed' ? 'Retry delivery' : 'Schedule post'}>
     <form onSubmit={save}>
@@ -354,7 +362,7 @@ function Schedule({ post }) {
         <button type="button" aria-pressed={mode==='auto'} onClick={() => setMode('auto')}>Automatic</button>
         <button type="button" aria-pressed={mode==='manual'} onClick={() => setMode('manual')}>Custom time</button>
       </div>
-      {mode==='manual' ? <label>Date and time<input type="datetime-local" required value={time} min={localInput(Date.now())} onChange={e=>setTime(e.target.value)}/><small>{Intl.DateTimeFormat().resolvedOptions().timeZone} · Overrides automatic spacing</small></label>
+      {mode==='manual' ? <label>Date and time<input type="datetime-local" required value={time} min={localInput(Date.now())} max={localInput(Date.UTC(9999,0)-60_000)} onChange={e=>setTime(e.target.value)}/><small>{Intl.DateTimeFormat().resolvedOptions().timeZone} · Overrides automatic spacing</small></label>
         : data.daily ? <p>Spread across the remaining daily window. {windowLabel(data.daily)}</p>
         : <p>Use the next open slot with a {interval(data.buffer)} buffer.</p>}
       {data.bots.length ? <fieldset><legend>Destinations</legend>
@@ -362,7 +370,7 @@ function Schedule({ post }) {
         {data.mainBotId && !post.highlighted && <small>Only highlights can go to the main destination.</small>}
         {!active.length && <small>Select a destination to schedule this post.</small>}
       </fieldset> : <NoDestinations/>}
-      {stale && <p role="alert" className="error">Highlight settings changed. Close this dialog and review the post again.</p>}
+      {stale && <p role="alert" className="error">This post or its destinations changed. Reopen the schedule to review it again.</p>}
       <Footer label="Schedule" disabled={stale || !active.length}/>
     </form>
   </Dialog>
@@ -375,12 +383,25 @@ function Add() {
   const main = data.bots.find(b=>b.id===data.mainBotId)
   const [highlight,setHighlight] = useState(null)
   const [ids,setIds] = useState(() => defaultIds(data))
+  const revisions = destinationRevisions(data)
+  const [seen,setSeen] = useState(()=>revisions)
   const active = ids.filter(id => data.bots.some(bot => bot.id === id) && (id!==data.mainBotId || highlight))
+  const moved = ids.filter(id=>id!==highlight?.mainBotId && (id===data.mainBotId || revisions[id]!==seen[id]))
   const stale = highlight && (data.canHighlight===false || highlight.mainBotId !== (data.mainBotId ?? null) ||
     highlight.mainRevision !== (main?.revision ?? null))
   const [hold,setHold] = useState(false)
   const [input,setInput] = useState('')
   const linksField = useRef(null)
+  function resetMoved() {
+    clearError()
+    setIds(ids.filter(id=>!moved.includes(id)))
+    setSeen(revisions)
+  }
+  function toggle(id) {
+    clearError()
+    setSeen({...seen,[id]:revisions[id]})
+    setIds(flip(active,id))
+  }
   function mark(checked) {
     clearError()
     setHighlight(checked ? {highlighted:true,mainBotId:main?.id ?? null,mainRevision:main?.revision ?? null} : null)
@@ -404,7 +425,7 @@ function Add() {
   }
   function save(event) {
     event.preventDefault()
-    if (stale) return
+    if (stale || moved.length) return
     const [url,...links] = linkLines(input)
     if (!url || [url,...links].some(value=>!/^https?:\/\/\S+$/i.test(value))) {
       linksField.current.setCustomValidity('Enter one complete HTTP or HTTPS link per line.')
@@ -413,7 +434,8 @@ function Add() {
     }
     const fields = event.currentTarget.elements
     const pairWith = previous && fields.pairWith?.checked ? previous.id : undefined
-    submit('/posts','POST',{url, ...(links.length ? {links} : {}), text:fields.text.value, targets:active, hold:hold || !active.length, pairWith,...highlight},
+    submit('/posts','POST',{url, ...(links.length ? {links} : {}), text:fields.text.value, targets:active,
+      targetRevisions:destinationRevisions(data,active), hold:hold || !active.length, pairWith,...highlight},
       pairWith ? 'Posts paired' : hold || !active.length ? 'Post added to On hold' : 'Post scheduled')
   }
   return <Dialog title="Add post">
@@ -427,8 +449,9 @@ function Add() {
       </div>
       <label>Preview note (optional)<textarea name="text" rows="2" maxLength="26000" placeholder="Visible in Relay only"/></label>
       {stale ? <p className="error" role="alert">The main destination changed. <button type="button" className="small-link" onClick={()=>mark(false)}>Clear highlight and review</button></p>
-        : <HighlightChoice checked={!!highlight} onChange={mark}/>}
-      {data.bots.length ? <fieldset><legend>Destinations</legend><Targets active={active} highlighted={!!highlight && !stale} onToggle={id => setIds(flip(active,id))}/></fieldset> : <NoDestinations/>}
+        : <HighlightChoice checked={!!highlight} onChange={mark} mainSelected={active.includes(main?.id)}/>}
+      {moved.length>0 && <p role="alert" className="error">A selected destination changed. Your draft is still here. <button type="button" className="small-link" onClick={resetMoved}>Clear changed destinations and review</button></p>}
+      {data.bots.length ? <fieldset><legend>Destinations</legend><Targets active={active} highlighted={!!highlight && !stale} onToggle={moved.length || stale ? null : toggle}/></fieldset> : <NoDestinations/>}
       <label className="row check"><input type="checkbox" disabled={!active.length} checked={hold || !active.length} onChange={e=>setHold(e.target.checked)}/>Keep on hold</label>
       {/* A new candidate must never inherit the previous checkbox selection. */}
       {previous && <div className="pair-choice" key={previous.id}>
@@ -437,7 +460,7 @@ function Add() {
           {previous.handle ? '@'+previous.handle : previous.authorName || previous.url}<ArrowUpRight size={13} aria-hidden="true"/>
         </a></small>
       </div>}
-      <Footer label="Add post" disabled={!!stale}/>
+      <Footer label="Add post" disabled={!!stale || !!moved.length}/>
     </form>
   </Dialog>
 }
@@ -881,6 +904,31 @@ export function Credentials({ login=false }) {
   </>
 }
 
+function ReviewRemoval({post,review,lastCopy}) {
+  const {data,submit}=usePortal()
+  const destination=lastCopy && data.bots.find(b=>b.id===selected(post)[0])
+  const partial=post.deliveries.some(d=>d.status==='sent')
+  const changed=!post.canManage || JSON.stringify(review)!==JSON.stringify(scheduleSnapshot(post,data)) ||
+    (lastCopy && (!destination || !partial || selected(post).length!==1))
+  function confirm(event) {
+    event.preventDefault()
+    if (changed) return
+    if (lastCopy) submit('/posts/'+post.id,'PATCH',{targets:[],review},'Unsent copy removed. Post moved to History.')
+    else submit('/posts/'+post.id,'DELETE',{review},'Post removed')
+  }
+  return <Dialog title={lastCopy ? 'Remove the last unsent copy?' : 'Remove post?'}>
+    <form onSubmit={confirm}>
+      {changed ? <p className="error" role="alert">The post or its destinations changed. Close this window to review the post again.</p>
+        : lastCopy ? <p>This stops delivery to <b>{brand(destination.platform)} · {destinationLabel(destination,data.bots)}</b>.
+          The post moves to History. Messages already sent stay in place and still count toward daily limits.</p>
+        : <p>{partial ? 'This cancels the remaining copies and removes the post and its receipts from Relay. Messages already sent stay online and still count toward daily limits.'
+          : post.pairPosition ? 'Relay will remove only this post. The other post in the pair stays scheduled.'
+          : 'This removes the post from Relay. The original content stays online.'}</p>}
+      <Footer label={lastCopy ? 'Remove and archive' : 'Remove'} disabled={changed} danger/>
+    </form>
+  </Dialog>
+}
+
 export function Modals() {
   const { modal, submit, data } = usePortal()
   if (!modal) return null
@@ -890,10 +938,11 @@ export function Modals() {
     case 'key': return <KeyDialog/>
     case 'add': return <Add/>
     case 'mainDestination': return data.user.admin && <MainDestinationDialog/>
-    case 'channelLimits': return data.user.admin && <ChannelLimitsDialog/>
+    case 'channelLimits': return data.user.admin && <ChannelLimitsDialog botId={modal.botId}/>
     case 'channelReview': return data.user.admin && <ChannelReviewDialog botId={modal.botId}/>
     case 'defaults': return <DefaultDestinationsDialog/>
     case 'confirmLastHighlight': return <ConfirmLastHighlight post={modal.post} payload={modal.payload}/>
+    case 'reviewRemoval': return <ReviewRemoval post={modal.post} review={modal.review} lastCopy={modal.lastCopy}/>
     case 'bot': return data.user.admin && <Bot accountId={modal.accountId} initialTarget={modal.initialTarget}/>
     case 'discover': return data.user.admin && !data.demo && <DiscoverDestinations key={modal.id} id={modal.id} added={modal.added}/>
     case 'editAccount': return data.user.admin && <EditAccount account={modal.account}/>

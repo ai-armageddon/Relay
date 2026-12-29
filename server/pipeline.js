@@ -216,8 +216,17 @@ export class Pipeline {
     return { id:userId, admin, ids:new Set(ids) }
   }
 
-  changeAccess(userId, botIds) {
+  changeAccess(userId, botIds, previousBotIds, targetRevisions) {
     this.atomic(() => {
+      // Another owner tab may have revoked a grant since this form opened.
+      if (previousBotIds!==undefined) {
+        const current=this.scope(userId).ids
+        if (!Array.isArray(previousBotIds) || previousBotIds.length!==current.size ||
+            new Set(previousBotIds).size!==current.size || previousBotIds.some(id=>!current.has(id))) {
+          fail(409,'Destination access changed. Reopen the member and review their current access.')
+        }
+      }
+      if (targetRevisions!==undefined) this.checkTargetRevisions(botIds,targetRevisions)
       this.accounts.replaceDestinations(userId, botIds)
       this.defaults.prune(userId)
       this.cancelRevoked()
@@ -593,6 +602,19 @@ export class Pipeline {
     }
   }
 
+  // A saved destination can move to another channel without changing its ID.
+  // Compare the exact set shown in the portal after checking access.
+  checkTargetRevisions(targets,revisions) {
+    const stale=()=>fail(409,'A destination changed. Review the current channels before trying again.')
+    if (!Array.isArray(targets) || !revisions || typeof revisions!=='object' || Array.isArray(revisions) ||
+        Object.keys(revisions).length!==targets.length) stale()
+    const route=this.db.prepare('SELECT revision FROM bots WHERE id=? AND accountId IS NOT NULL')
+    for (const id of targets) {
+      if (typeof id!=='string' || !Object.hasOwn(revisions,id) ||
+          !Number.isInteger(revisions[id]) || revisions[id]!==route.get(id)?.revision) stale()
+    }
+  }
+
   add(input, userId, source) {
     const allowWeb = source === 'portal'
     if (input.pairWith !== undefined && !allowWeb) fail(400, 'Use the pairing prompt on X.')
@@ -607,6 +629,7 @@ export class Pipeline {
     const targets = input.targets === undefined ? this.defaults.forCapture(scope,main,input.highlighted) : input.targets
     this.validateTargets(targets,scope)
     this.atomic(() => {
+      if (input.targetRevisions!==undefined) this.checkTargetRevisions(targets,input.targetRevisions)
       for (const other of this.matchingPosts(post.url)) {
         const routes = this.db.prepare('SELECT botId,status FROM deliveries WHERE postId=?').all(other.id)
         if (this.activeAccess(scope,other,routes)) fail(409, 'This post is already in Relay.')
@@ -652,7 +675,7 @@ export class Pipeline {
     return {post,...access}
   }
 
-  remove(id,userId,extension = null) {
+  remove(id,userId,extension = null,review) {
     const scope = this.scope(userId)
     this.atomic(() => {
       if (extension) {
@@ -660,8 +683,9 @@ export class Pipeline {
         const [saved] = this.extensionSaved(scope,extension.statusId)
         if (!saved?.removable || saved.id!==id) fail(409, 'This post changed. Check the pipeline in Relay.')
       }
-      const {post,canManage} = this.requireAccess(id,scope)
+      const {post,visible,canManage} = this.requireAccess(id,scope)
       if (!canManage) fail(403, 'You cannot remove this post.')
+      if (review!==undefined) this.checkScheduleReview(post,scope,visible,[],review)
       this.db.prepare('DELETE FROM posts WHERE id=?').run(id)
       if (post.state === 'queued' && (scope.admin || this.config().daily)) {
         this.reschedule({member:scope.admin ? null : scope})
@@ -748,7 +772,7 @@ export class Pipeline {
 
   setHighlight(id,body,scope,reflow=true) {
     if (typeof body.highlighted !== 'boolean' ||
-        Object.keys(body).some(key=>!['highlighted','mainBotId','mainRevision'].includes(key))) {
+        Object.keys(body).some(key=>!['highlighted','mainBotId','mainRevision','review'].includes(key))) {
       fail(400,'Change the highlight separately from scheduling and destination edits.')
     }
     const {post,visible,canManage} = this.requireAccess(id,scope)
@@ -757,6 +781,7 @@ export class Pipeline {
       fail(409,'Only unsent scheduled or held posts can change highlights.')
     }
     const main = this.checkHighlightRoute(scope,body)
+    if (body.review!==undefined) this.checkScheduleReview(post,scope,visible,[],body.review)
     if (post.highlighted === body.highlighted) fail(409,'The highlight changed. Review the post again.')
     this.db.prepare('UPDATE posts SET highlighted=? WHERE id=?').run(+body.highlighted,id)
     if (!main) return false
@@ -828,8 +853,40 @@ export class Pipeline {
     this.reschedule({member:scope.admin ? null : scope})
   }
 
-  update(id, { mode, targets, scheduledAt, day }, scope) {
+  // Compare only visible routes, including for a partial member edit. A
+  // concurrent edit must not restore a dropped route or undo a hold. The
+  // scheduler may move an automatic slot without changing this approval.
+  checkScheduleReview(post,scope,visible,targets,review) {
+    const stale=()=>fail(409,'This post or its destinations changed. Review the current post and try again.')
+    if (!review || !Array.isArray(targets)) stale()
+    const {deliveries,targetRevisions}=review
+    if (!deliveries || typeof deliveries!=='object' || Array.isArray(deliveries)) stale()
+    const pair=this.visiblePair(post.id,scope)
+    const partnerId=pair ? (pair.position===1 ? pair.secondId : pair.firstId) : null
+    // Losing the last destination can leave an old day row on a held draft.
+    // Only queued posts have a day choice on the board.
+    const dayChoice=post.state==='queued' ? this.db.prepare('SELECT notBefore FROM post_days WHERE postId=?').get(post.id)?.notBefore ?? null : null
+    if (post.state!==review.state || !!post.manual!==review.manual || post.highlighted!==review.highlighted ||
+        (post.manual ? post.scheduledAt : null)!==review.manualTime || partnerId!==review.partnerId ||
+        dayChoice!==review.dayChoice || Object.keys(deliveries).length!==visible.length) stale()
+    const route=this.db.prepare('SELECT revision FROM bots WHERE id=?')
+    for (const {botId,status} of visible) {
+      if (!Object.hasOwn(deliveries,botId) || deliveries[botId]?.status!==status ||
+          deliveries[botId]?.revision!==route.get(botId)?.revision) stale()
+    }
+    this.checkTargetRevisions(targets,targetRevisions)
+  }
+
+  update(id, { mode, targets, scheduledAt, day, review }, scope) {
     const {post,visible,canManage} = this.requireAccess(id,scope)
+    if (review!==undefined) {
+      if (!canManage && (mode!==undefined || scheduledAt!==undefined || targets===undefined || day!==undefined)) {
+        fail(403,'Access to the entire post is required.')
+      }
+      const requested=mode==='hold' && targets===undefined ? [] : targets
+      this.validateTargets(requested,scope)
+      this.checkScheduleReview(post,scope,visible,requested,review)
+    }
     if (day !== undefined) {
       if (mode !== undefined || targets !== undefined || scheduledAt !== undefined) fail(400, 'Move a post between days on its own.')
       return this.moveDay(post, day, scope, canManage)

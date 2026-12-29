@@ -128,8 +128,8 @@ export async function createApp(db, options) {
       return {}
     }
     if (method === 'POST' && user && path === '/api/posts') {
-      const { url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith, highlighted, mainBotId, mainRevision } = body
-      const result = queue.add({ url, links, authorName, handle, text, imageUrl, avatarUrl, targets, hold, pairWith, highlighted, mainBotId, mainRevision },
+      const { url, links, authorName, handle, text, imageUrl, avatarUrl, targets, targetRevisions, hold, pairWith, highlighted, mainBotId, mainRevision } = body
+      const result = queue.add({ url, links, authorName, handle, text, imageUrl, avatarUrl, targets, targetRevisions, hold, pairWith, highlighted, mainBotId, mainRevision },
         user.id, isKey ? 'extension' : 'portal')
       const detail = postDetail(result.post.id)
       record('post.added',detail)
@@ -267,7 +267,7 @@ export async function createApp(db, options) {
       const id = path.split('/').pop()
       if (method === 'DELETE') {
         const detail = postDetail(id)
-        queue.remove(id,user.id)
+        queue.remove(id,user.id,null,body.review)
         record('post.removed',detail)
       } else {
         queue.edit(id,body,user.id)
@@ -341,7 +341,7 @@ export async function createApp(db, options) {
       const account = path.match(/^\/api\/bot-accounts\/([a-f0-9-]+)$/)
       const destination = path.match(/^\/api\/bots\/([a-f0-9-]+)$/)
       if (access && method === 'PATCH') {
-        queue.changeAccess(access[1],body.botIds)
+        queue.changeAccess(access[1],body.botIds,body.previousBotIds,body.targetRevisions)
         record('member.access-updated',{...memberDetail(access[1]),botIds:body.botIds})
       } else if (account && method === 'PATCH') {
         await queue.destinations.editAccount(account[1],body)

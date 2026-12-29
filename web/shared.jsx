@@ -54,6 +54,20 @@ export function partnerOf(post,posts) {
   return other?.pairPosition===3-post.pairPosition ? other : null
 }
 
+export function destinationRevisions(data,targets) {
+  return Object.fromEntries(data.bots.filter(b=>!targets || targets.includes(b.id))
+    .map(b=>[b.id,b.revision ?? data.defaultRevisions?.[b.id] ?? 0]))
+}
+
+// Review the routes that were actually visible when the user acted. A
+// background refresh can happen between drag start and drop, or before save.
+export function scheduleSnapshot(post,data,targets=[]) {
+  return {state:post.state,manual:!!post.manual,manualTime:post.manual ? post.scheduledAt : null,
+    partnerId:partnerOf(post,data.posts)?.id ?? null,dayChoice:post.dayChoice ?? null,highlighted:!!post.highlighted,
+    deliveries:Object.fromEntries(post.deliveries.map(d=>[d.botId,{status:d.status,revision:d.revision ?? 0}])),
+    targetRevisions:destinationRevisions(data,targets)}
+}
+
 export function Targets({ active, onToggle, deliveries=[], compact=false, highlighted=false }) {
   const { data, busy } = usePortal()
   if (!data.bots.length) return data.user.admin ? <a href="#settings" className="small-link">Connect a bot</a> : null

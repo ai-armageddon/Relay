@@ -223,6 +223,44 @@ test('portal highlights add the main destination to the defaults and unmarking r
   await f.defaults([])
 })
 
+test('adding a post verifies the selected channels have not moved since the form opened',async t=>{
+  const f=await fixture(t), {news,general}=f
+  const original=(await f.state()).bots.find(b=>b.id===news)
+  const body={url:'https://example.invalid/story',targets:[news],targetRevisions:{[news]:original.revision}}
+  await f.request('PATCH','bots/'+news,{...original,target:'112'})
+  for (const targetRevisions of [body.targetRevisions,null,[],{}, {[news]:1,[general]:0}]) {
+    await f.request('POST','posts',{...body,targetRevisions},owner,409)
+    assert.equal((await f.state()).posts.length,0)
+  }
+  await f.access([general])
+  await f.request('POST','posts',body,member,403)
+  const id=await f.add({targets:[news],targetRevisions:{[news]:1}})
+  f.captured(id,[news])
+})
+
+test('a stale access window cannot restore a revoked channel or grant a changed connection',async t=>{
+  const f=await fixture(t), {news,general,topic}=f
+  const path='users/'+member+'/access'
+  await f.access([news,general])
+  await f.save([news],member)
+  const body={botIds:[news,general,topic],previousBotIds:[general,news],targetRevisions:{[general]:0,[news]:0,[topic]:0}}
+  await f.access([general])
+  await f.request('PATCH',path,body,owner,409)
+  await f.defaults([],member)
+  assert.deepEqual((await f.state(member)).bots.map(b=>b.id),[general])
+  for (const previousBotIds of [null,{},[news],[general,general]]) {
+    await f.request('PATCH',path,{...body,previousBotIds},owner,409)
+  }
+  await f.request('PATCH',path,{...body,previousBotIds:[general]},member,403)
+  const route=(await f.state()).bots.find(b=>b.id===news)
+  await f.request('PATCH','bots/'+news,{...route,target:'112'})
+  await f.request('PATCH',path,{...body,previousBotIds:[general]},owner,409)
+  assert.deepEqual((await f.state(member)).bots.map(b=>b.id),[general])
+  await f.request('PATCH',path,{...body,previousBotIds:[general],targetRevisions:{...body.targetRevisions,[news]:1}})
+  assert.deepEqual((await f.state(member)).bots.map(b=>b.id).sort(),[general,news,topic].sort())
+  await f.defaults([],member)
+})
+
 test('lost grants and disconnections permanently remove custom choices without returning to automatic mode',async t=>{
   const f=await fixture(t)
   const {general,news,topic}=f

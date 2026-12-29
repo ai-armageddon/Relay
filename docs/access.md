@@ -54,6 +54,7 @@ Relay records the account that authorized each pending destination. Adding or re
 
 - Removing a grant cancels pending or failed work authorized by that member for that destination, including work added by their extension. An independent owner selection stays intact. With no pending work left, an undelivered post moves to On hold. Confirmed deliveries remain in history.
 - Regranting access does not revive canceled deliveries. The owner or an authorized member must deliberately select and schedule new work.
+- Removing access also removes that channel from the member’s custom defaults. A later grant includes the channel in new captures only if the member uses **All regular channels** or adds it back. Saving an outdated access form cannot restore a revoked grant from another tab.
 - Removing a login invalidates its sessions, key and outstanding delivery permissions. Revoking only a key prevents future use of that key. It does not cancel otherwise authorized posts.
 - The worker rechecks permissions immediately before each provider request. A request already in flight can complete. Revocation cannot recall a message. Check a provider before retrying an interrupted send.
 

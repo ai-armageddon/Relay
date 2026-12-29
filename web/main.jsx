@@ -39,7 +39,7 @@ function Header({ current }) {
       <nav>{pages.map(([id,label,Icon]) => <a key={id} href={'#'+id} aria-current={current===id ? 'page':undefined}><Icon size={17}/>{label}</a>)}</nav>
       <div className="account">
         {data.demo && <button title="About this local demo" className="demo" onClick={() => show('demo')}>Local demo</button>}
-        {data.offline ? <span className="status paused"><i/>Local offline</span> : <Menu label="Account" className="user" trigger={<>
+        {data.offline ? <span className="status paused"><i/>Sample data</span> : <Menu label="Account" className="user" trigger={<>
           <Picture src={data.demo && data.user.admin ? 'sample:5' : ''} className="avatar" initials={data.user.username[0].toUpperCase()}/>
           <b>{data.user.username}</b><ChevronDown size={15}/>
         </>}>

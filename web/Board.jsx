@@ -6,7 +6,7 @@ import { DailyTimeline, DayCounts, dayKey, useDayMove } from './Daily'
 import { ClearFilters, PairContext, PipelineFilters, usePipelineFilters } from './PipelineFilters'
 import { BulkBar, PostSelector, SelectPostsButton, canHighlight, highlightSnapshot, useBulkHighlights } from './BulkHighlights'
 import { Sun, Star, ArrowLeft, ArrowUpRight, CalendarClock, ChevronDown, CircleAlert, CircleHelp, Clock3, ChevronsLeft, ChevronsRight, Ellipsis, GripVertical, Inbox, Link2, Unlink2, Pause, Play, Plus, Timer, Trash2, Eye, RotateCw, Pin, Send } from 'lucide-react'
-import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
+import { Author, BrandIcon, CardBody, Dialog, Menu, PostLinks, Targets, TimeButton, flip, scheduleSnapshot, selected, usePortal, isSample, openLabel, when, interval, brand, destinationLabel } from './shared'
 
 function deliveryBlock(data) {
   if (data.deliveryEnabled !== true) return 'Delivery is disabled on the server.'
@@ -112,7 +112,8 @@ function HighlightButton({post}) {
     }})
     const message = removing ? 'Highlight removed. Deselected '+name
       : marked ? 'Highlight removed' : main ? 'Highlighted. Selected '+name : 'Post highlighted'
-    edit(post,{highlighted:!marked,mainBotId:main?.id ?? null,mainRevision:main?.revision ?? null},message)
+    edit(post,{highlighted:!marked,mainBotId:main?.id ?? null,mainRevision:main?.revision ?? null,
+      review:scheduleSnapshot(post,data)},message)
   }
   return <button type="button" className={'post-highlight'+(marked ? ' marked' : '')} title={description}
     aria-label={marked ? 'Remove highlight' : 'Highlight post'} aria-pressed={marked} disabled={busy} onClick={toggle}>{label}</button>
@@ -132,7 +133,7 @@ function PostCard({ post, drag, setDrag, partner, bulk }) {
   const movable = !bulk.active && managed && !sending && !failed && data.bots.length > 0
   const preview = () => show('preview', {post})
   const schedule = () => show('schedule', {post})
-  const hold = () => edit(post, {mode:'hold'}, holdMessage(post))
+  const hold = () => edit(post, {mode:'hold',review:scheduleSnapshot(post,data)}, holdMessage(post))
   function unpair() {
     // The board keeps a visible pair together in send order.
     const partner = data.posts[data.posts.indexOf(post) + (post.pairPosition === 1 ? 1 : -1)]
@@ -140,14 +141,17 @@ function PostCard({ post, drag, setDrag, partner, bulk }) {
   }
   function toggle(id) {
     const targets = flip(active,id)
-    edit(post, { targets }, !targets.length && !managed ? 'Destination removed.' :
+    if (!targets.length && managed && post.deliveries.some(d=>d.status==='sent')) {
+      return show('reviewRemoval',{post,review:scheduleSnapshot(post,data),lastCopy:true})
+    }
+    edit(post, {targets,review:scheduleSnapshot(post,data,targets)}, !targets.length && !managed ? 'Destination removed.' :
       !targets.length && !held ? (post.pairPosition ? holdMessage(post) : 'No destinations selected. Moved to On hold.') : '')
   }
   function start(e) {
     if (e.target.closest('a')) return e.preventDefault()
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData('text/plain',post.id)
-    setDrag(post)
+    setDrag({...post,review:scheduleSnapshot(post,data,held ? active : [])})
   }
 
   return <article className={['card',held && 'held',failed && 'failed',post.highlighted && 'highlighted',partner && 'pair-partner',bulk.checked(post) && 'bulk-picked',drag?.id === post.id && 'dragging'].filter(Boolean).join(' ')}
@@ -169,9 +173,7 @@ function PostCard({ post, drag, setDrag, partner, bulk }) {
           {managed && daily && later && <button onClick={() => move(post,'previous')}><ChevronsLeft/>Earlier day</button>}
           {managed && daily && <button onClick={() => move(post,'next')}><ChevronsRight/>Next day</button>}
           {managed && !held && <button onClick={hold}><Inbox/>Move to On hold</button>}
-          {managed && <button className="danger" onClick={() => show('confirm',{ post, title:'Remove post?', message:post.pairPosition
-            ? 'Relay will remove only this post. The other post in the pair stays scheduled.'
-            : 'This removes the post from Relay. The original content stays online.', path:'/posts/'+post.id, label:'Remove' })}><Trash2/>Remove</button>}
+          {managed && <button className="danger" onClick={() => show('reviewRemoval',{post,review:scheduleSnapshot(post,data)})}><Trash2/>Remove</button>}
         </Menu>}
       </div>
       <CardBody post={post} preview={preview}/>
@@ -237,7 +239,7 @@ export function Board() {
   const bulk = useBulkHighlights(filters)
   const shown = {scheduled:filters.view(scheduled), held:filters.view(held), failed:filters.view(failed)}
   const blocked = deliveryBlock(data)
-  const status = !data.deliveryEnabled ? 'Offline' : data.paused ? 'Paused' : data.manualOnly ? 'Manual only' : 'Active'
+  const status = !data.deliveryEnabled ? 'Delivery off' : data.paused ? 'Paused' : data.manualOnly ? 'Manual only' : 'Active'
   const card = post => <PostCard key={post.id} {...{post,drag,setDrag,bulk}} partner={filters.partners.has(post.id)}/>
   function zone(area) {
     const allowed = drag && data.posts.some(p => p.id===drag.id && p.canManage && p.state===drag.state) &&
@@ -255,8 +257,8 @@ export function Board() {
       onDrop(e) {
         e.preventDefault()
         if (!allowed) return
-        if (area === 'hold') edit(drag, {mode:'hold'},holdMessage(drag))
-        else if (selected(drag).length) edit(drag, {mode:'auto'}, 'Post scheduled')
+        if (area === 'hold') edit(drag, {mode:'hold',review:drag.review},holdMessage(drag))
+        else if (selected(drag).length) edit(drag, {mode:'auto',targets:selected(drag),review:drag.review}, 'Post scheduled')
         else show('schedule', {post:drag})
         setOver('')
         setDrag(null)
@@ -274,7 +276,10 @@ export function Board() {
         <button className="button primary" onClick={() => show('add')}><Plus size={18}/>Add post</button>
       </div>
     </div>
-    {blocked ? <div className="notice" id="delivery-block"><CircleAlert size={17}/>{blocked} Scheduled delivery and Send now are unavailable.</div>
+    {blocked ? <div className="notice" id="delivery-block"><CircleAlert size={17}/>
+      {data.offline ? 'These channels and posts are samples. Changes last until restart. No messages can go out.'
+        : blocked+' Scheduled delivery and Send now are unavailable.'+(!data.demo && !data.deliveryEnabled ? ' Changes to your queue are saved.' : '')}
+    </div>
       : data.manualOnly && <div className="notice"><CircleAlert size={17}/>Automatic delivery is off. Only the owner can send a queued post now.</div>}
     {!data.bots.length && <div className="notice"><CircleAlert size={17}/>{data.user.admin ? 'No bots connected. New posts will be saved on hold.' : 'No destinations assigned. Your posts stay on hold until you can schedule them.'} <a href="#settings">Settings</a></div>}
     <HighlightPlan onFilter={id=>{
